@@ -1,0 +1,79 @@
+{% extends "erp/base.html" %}{% block title %}{% if is_update %}Update LR{% else %}LR Entry{% endif %} | SRD Logistics{% endblock %}{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div><div class="page-eyebrow">Transport operations</div><h2 class="mb-1">{% if is_update %}Update LR{% else %}LR Entry{% endif %}</h2><p class="text-secondary mb-0">Enter a lorry receipt against a goods receipt.</p></div>
+  <a class="btn btn-outline-primary" href="{% url 'lr_status' %}">← LR Status</a>
+</div>
+<form method="post" enctype="multipart/form-data" id="lr-entry-form" class="lr-entry-form lr-reference-form" data-lookup-url="{% url 'lr_autocomplete' %}">
+  {% csrf_token %}
+  {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  {% for error in form.lr_number.errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  <input type="hidden" name="lr_number" value="{{ lr_number }}">
+
+  <div class="lr-reference-card">
+    <header class="lr-reference-header">
+      <h3>LR Details</h3>
+    </header>
+    <div class="lr-reference-content">
+      <div class="lr-gr-grid">
+        {% include "erp/_lr_autocomplete.html" with field=form.goods_receipt kind="goods_receipt" input_id="lr-gr-autocomplete" placeholder="Type a GR number" %}
+        <div class="lr-field"><label for="gr-received-date">G.R Date</label><div class="lr-field-control"><input id="gr-received-date" class="form-control" type="date" readonly></div></div>
+        <div class="lr-field"><label for="gr-arrived-date">Arrived Date</label><div class="lr-field-control"><input id="gr-arrived-date" class="form-control" type="date" readonly></div></div>
+        <div class="lr-field"><label for="gr-godown-no">Godown No</label><div class="lr-field-control"><input id="gr-godown-no" class="form-control" type="text" readonly></div></div>
+        <div class="lr-field"><label for="gr-vehicle-no">Vehicle No</label><div class="lr-field-control"><input id="gr-vehicle-no" class="form-control" type="text" readonly></div></div>
+        <div class="lr-field"><label for="gr-transporter">Transporter</label><div class="lr-field-control"><input id="gr-transporter" class="form-control" type="text" readonly></div></div>
+      </div>
+
+      <div class="lr-summary-grid">
+        <div class="lr-field lr-summary-field"><label for="gr-total-lr">Total LR</label><div class="lr-field-control"><input id="gr-total-lr" class="form-control" type="text" value="0" readonly></div></div>
+        <div class="lr-field lr-summary-field"><label for="gr-total-articles">Total Articles</label><div class="lr-field-control"><input id="gr-total-articles" class="form-control" type="text" value="0" readonly></div></div>
+        <div class="lr-field lr-summary-field"><label for="gr-total-weight">Total Weight</label><div class="lr-field-control"><input id="gr-total-weight" class="form-control" type="text" value="0.000" readonly></div></div>
+        <div class="lr-field lr-summary-field"><label for="gr-total-freight">Total Freight</label><div class="lr-field-control"><input id="gr-total-freight" class="form-control" type="text" value="0.00" readonly></div></div>
+      </div>
+
+      <div class="lr-lr-basic-grid">
+        <div class="lr-field"><label for="{{ form.lr_number.id_for_label }}">LR No</label><div class="lr-field-control">{{ form.lr_number }}{% for error in form.lr_number.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}</div></div>
+        {% include "erp/_lr_field.html" with field=form.book_date %}
+        {% include "erp/_lr_field.html" with field=form.godown_no %}
+      </div>
+
+      <div class="lr-customer-grid">
+        {% include "erp/_lr_autocomplete.html" with field=form.consignor kind="customer" input_id="lr-consignor-autocomplete" detail_id="consignor-customer-details" placeholder="Type a customer name or code" %}
+        {% include "erp/_lr_autocomplete.html" with field=form.consignee kind="customer" input_id="lr-consignee-autocomplete" detail_id="consignee-customer-details" placeholder="Type a customer name or code" %}
+      </div>
+
+      <div class="lr-lr-basic-grid">
+        {% include "erp/_lr_field.html" with field=form.articles %}
+        {% include "erp/_lr_field.html" with field=form.charged_weight %}
+        {% include "erp/_lr_field.html" with field=form.packing %}
+        {% include "erp/_lr_field.html" with field=form.lorry_freight %}
+        {% include "erp/_lr_field.html" with field=form.invoice_total %}
+        {% include "erp/_lr_field.html" with field=form.from_location %}
+        {% include "erp/_lr_field.html" with field=form.paid %}
+      </div>
+
+      <details class="lr-additional" {% if form.destination.errors or form.booking_branch.errors or form.delivery_branch.errors or form.driver_name.errors or form.driver_mobile.errors or form.delivery_date.errors or form.remarks.errors or form.documents.errors %}open{% endif %}>
+        <summary>Additional Information: destination, branches, driver, delivery, and documents</summary>
+        <div class="lr-additional-grid">
+          {% include "erp/_lr_autocomplete.html" with field=form.destination kind="destination" input_id="lr-destination-autocomplete" placeholder="Type a destination" %}
+          {% include "erp/_lr_autocomplete.html" with field=form.booking_branch kind="branch" input_id="lr-booking-branch-autocomplete" placeholder="Type a branch" %}
+          {% include "erp/_lr_autocomplete.html" with field=form.delivery_branch kind="branch" input_id="lr-delivery-branch-autocomplete" placeholder="Type a branch" %}
+          {% include "erp/_lr_field.html" with field=form.driver_name %}
+          {% include "erp/_lr_field.html" with field=form.driver_mobile %}
+          {% include "erp/_lr_field.html" with field=form.delivery_date %}
+          {% include "erp/_lr_field.html" with field=form.documents %}
+          {% if form.instance.documents %}<div class="small mt-1">Current file: <a href="{% url 'lr_document' form.instance.pk %}">{{ form.instance.documents.name }}</a></div>{% endif %}
+          {% include "erp/_lr_field.html" with field=form.remarks %}
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="lr-actions">
+    <button type="submit" class="btn btn-primary">{% if is_update %}UPDATE{% else %}SAVE{% endif %}</button>
+    <button type="reset" class="btn btn-outline-secondary">CLEAR</button>
+    <a class="btn btn-light" href="{% url 'lr_status' %}">CLOSE</a>
+    {% if request.user.is_staff %}<a class="btn btn-outline-primary ms-auto" href="{% url 'branches' %}">Branch Master</a>{% endif %}
+  </div>
+</form>
+{% include "erp/_lr_autocomplete_script.html" %}
+{% endblock %}

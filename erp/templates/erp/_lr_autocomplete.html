@@ -1,0 +1,30 @@
+<div class="lr-field">
+  <label for="{{ input_id }}">{{ field.label }}</label>
+  <div class="lr-field-control">
+    <div class="lr-autocomplete" data-kind="{{ kind }}" data-select-id="{{ field.id_for_label }}" data-detail-id="{{ detail_id }}">
+      <div class="lr-autocomplete-control">
+        <input
+          id="{{ input_id }}"
+          class="form-control lr-autocomplete-input"
+          type="text"
+          autocomplete="off"
+          placeholder="{{ placeholder }}"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="{{ input_id }}-results"
+        >
+        {% if kind == "customer" %}
+          <button type="button" class="lr-autocomplete-search" aria-label="Search {{ field.label }}" title="Search (F1)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"></circle><path d="m12.5 12.5 4 4"></path></svg>
+          </button>
+        {% endif %}
+      </div>
+      {% if kind == "customer" %}<div class="lr-autocomplete-hint">F1 → Search</div>{% endif %}
+      <div id="{{ input_id }}-results" class="lr-autocomplete-results" role="listbox" hidden></div>
+      <div class="d-none">{{ field }}</div>
+    </div>
+    {% if detail_id %}<div id="{{ detail_id }}" class="lr-customer-details" hidden></div>{% endif %}
+    {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+  </div>
+</div>

@@ -1,0 +1,28 @@
+{% extends "erp/base.html" %}{% block title %}Dashboard | SRD Logistics{% endblock %}{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div><div class="page-eyebrow">Admin operations</div><h2 class="mb-1">Good day, {{ request.user.username }}</h2><p class="text-secondary mb-0">Your logistics operation, at a glance.</p></div>
+  <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'goods_receipt_add' %}">＋ GR Entry</a><a class="btn btn-primary" href="{% url 'lr_entry' %}">＋ LR Entry</a></div>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-sm-6 col-xl-3"><div class="metric"><span class="metric-icon">♙</span><span class="metric-label">Active customers</span><strong>{{ customer_count }}</strong><span class="metric-note">Customer master records</span></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="metric"><span class="metric-icon">▣</span><span class="metric-label">Total consignments</span><strong>{{ consignment_count }}</strong><span class="metric-note">Across all shipment statuses</span></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="metric"><span class="metric-icon">↗</span><span class="metric-label">Arrivals today</span><strong>{{ today_count }}</strong><span class="metric-note">Registered today</span></div></div>
+  <div class="col-sm-6 col-xl-3"><div class="metric"><span class="metric-icon">◷</span><span class="metric-label">Pending consignments</span><strong>{{ pending_count }}</strong><span class="metric-note">Still in the delivery workflow</span></div></div>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><div class="metric metric-financial"><span class="metric-label">Today's invoice total</span><strong>₹{{ invoice_total|floatformat:2 }}</strong><span class="metric-note">Invoices dated today</span></div></div>
+  <div class="col-md-4"><div class="metric metric-financial"><span class="metric-label">Cash receipts today</span><strong>₹{{ cash_receipts|floatformat:2 }}</strong><span class="metric-note">Recorded receipts</span></div></div>
+  <div class="col-md-4"><div class="metric metric-financial"><span class="metric-label">Cash payments today</span><strong>₹{{ cash_payments|floatformat:2 }}</strong><span class="metric-note">Recorded payments</span></div></div>
+</div>
+<div class="row g-3">
+  <div class="col-xl-7"><div class="panel h-100">
+    <div class="section-heading"><h5>Recent LRs</h5><a class="section-link" href="{% url 'lr_status' %}">View LR status →</a></div>
+    <div class="table-responsive"><table class="table align-middle"><thead><tr><th>LR No.</th><th>Consignor</th><th>Destination</th><th>Status</th></tr></thead><tbody>
+      {% for x in recent %}<tr><td><strong>{{ x.awb_number }}</strong></td><td>{{ x.consignor.name }}</td><td>{{ x.destination.name }}</td><td><span class="badge text-bg-light">{{ x.get_status_display }}</span></td></tr>{% empty %}<tr><td colspan="4"><div class="empty-state">No consignments yet.</div></td></tr>{% endfor %}
+    </tbody></table></div>
+  </div></div>
+  <div class="col-xl-5"><div class="panel alert-panel h-100">
+    <div class="section-heading"><h5>48-hour alerts</h5><span class="badge text-bg-danger">{{ overdue|length }} overdue</span></div>
+    {% for x in overdue %}<div class="alert-row"><div><strong>{{ x.awb_number }}</strong><div class="small text-secondary mt-1">{{ x.consignee.name }} · {{ x.destination.name }}</div></div><span class="badge text-bg-danger">Over 48 hrs</span></div>{% empty %}<p class="text-secondary mb-0">No overdue consignments. Great work!</p>{% endfor %}
+  </div></div>
+</div>{% endblock %}

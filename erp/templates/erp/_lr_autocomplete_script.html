@@ -1,0 +1,200 @@
+<script>
+(() => {
+  const form = document.querySelector(".lr-entry-form");
+  if (!form) return;
+  const lookupUrl = form.dataset.lookupUrl;
+  const displayTargets = {
+    received_date: "gr-received-date",
+    arrived_date: "gr-arrived-date",
+    godown_no: "gr-godown-no",
+    vehicle_no: "gr-vehicle-no",
+    transport: "gr-transporter",
+    total_lr: "gr-total-lr",
+    total_articles: "gr-total-articles",
+    total_weight: "gr-total-weight",
+    total_freight: "gr-total-freight",
+  };
+  const setValue = (id, value) => {
+    const field = document.getElementById(id);
+    if (field && value !== undefined && value !== null) field.value = value;
+  };
+  const populateFromReceipt = (receipt, force) => {
+    Object.entries(displayTargets).forEach(([source, targetId]) => setValue(targetId, receipt[source]));
+    [["arrived_date","id_arrived_date"],["transport","id_transport"],["vehicle_no","id_vehicle_number"]]
+      .forEach(([source, targetId]) => {
+        const field = document.getElementById(targetId);
+        if (field && receipt[source] && (force || !field.value)) field.value = receipt[source];
+      });
+    const godown = document.getElementById("id_godown_no");
+    if (godown && receipt.godown_no && (force || !godown.value)) godown.value = receipt.godown_no;
+    const destination = document.getElementById("id_destination");
+    if (destination && !document.getElementById("lr-destination-autocomplete")
+      && receipt.destination_id !== undefined && (force || !destination.value)) {
+      destination.value = receipt.destination_id || "";
+    }
+  };
+  const clearReceiptDetails = () => {
+    Object.values(displayTargets).forEach((id) => setValue(id, ""));
+    ["gr-total-lr","gr-total-articles"].forEach((id) => setValue(id,"0"));
+    setValue("gr-total-weight","0.000");
+    setValue("gr-total-freight","0.00");
+    ["id_godown_no","id_vehicle_number","id_arrived_date","id_transport"].forEach((id) => setValue(id,""));
+    const destination = document.getElementById("id_destination");
+    if (destination && !document.getElementById("lr-destination-autocomplete")) destination.value = "";
+  };
+  const renderStatus = (results, message) => {
+    results.replaceChildren();
+    const status = document.createElement("div");
+    status.className = "lr-autocomplete-status";
+    status.textContent = message;
+    results.append(status);
+    results.hidden = false;
+  };
+  const fetchMatches = async (kind, params, signal) => {
+    const url = new URL(lookupUrl, window.location.origin);
+    url.searchParams.set("kind", kind);
+    Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+    const response = await fetch(url, {headers: {"Accept": "application/json"}, signal});
+    if (!response.ok) throw new Error(`Lookup request failed (${response.status}).`);
+    const payload = await response.json();
+    if (!Array.isArray(payload.results)) throw new Error("Lookup response was invalid.");
+    return payload.results;
+  };
+
+  document.querySelectorAll(".lr-autocomplete").forEach((container) => {
+    const input = container.querySelector(".lr-autocomplete-input");
+    const hiddenField = document.getElementById(container.dataset.selectId);
+    const results = container.querySelector(".lr-autocomplete-results");
+    const details = container.dataset.detailId ? document.getElementById(container.dataset.detailId) : null;
+    const kind = container.dataset.kind;
+    let timer;
+    let controller;
+    let requestId = 0;
+    let activeIndex = -1;
+
+    const closeResults = () => {
+      results.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      activeIndex = -1;
+    };
+    const applySelection = (item, force) => {
+      requestId += 1;
+      if (controller) controller.abort();
+      clearTimeout(timer);
+      hiddenField.value = String(item.id);
+      input.value = item.label;
+      closeResults();
+      if (details) {
+        details.textContent = item.details || "";
+        details.hidden = !item.details;
+      }
+      if (kind === "goods_receipt") populateFromReceipt(item, force);
+    };
+    const renderMatches = (items) => {
+      results.replaceChildren();
+      activeIndex = -1;
+      if (!items.length) {
+        renderStatus(results, "No matching records.");
+        input.setAttribute("aria-expanded", "true");
+        return;
+      }
+      items.forEach((item, index) => {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.className = "lr-autocomplete-option";
+        option.id = `${input.id}-option-${index}`;
+        option.setAttribute("role", "option");
+        const label = document.createElement("span");
+        label.textContent = item.label;
+        option.append(label);
+        if (item.details) {
+          const extra = document.createElement("small");
+          extra.textContent = item.details;
+          option.append(extra);
+        }
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", () => applySelection(item, true));
+        results.append(option);
+      });
+      results.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    };
+    const search = async (query) => {
+      if (controller) controller.abort();
+      controller = new AbortController();
+      const currentRequest = ++requestId;
+      try {
+        const items = await fetchMatches(kind, {q: query}, controller.signal);
+        if (currentRequest === requestId) renderMatches(items);
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        console.error("LR autocomplete lookup failed.", error);
+        if (currentRequest === requestId) {
+          renderStatus(results, "Search failed. Please try again.");
+          input.setAttribute("aria-expanded", "true");
+        }
+      }
+    };
+
+    input.addEventListener("input", () => {
+      requestId += 1;
+      if (controller) controller.abort();
+      clearTimeout(timer);
+      hiddenField.value = "";
+      if (kind === "goods_receipt") clearReceiptDetails();
+      if (details) {
+        details.textContent = "";
+        details.hidden = true;
+      }
+      const query = input.value.trim();
+      if (!query) {
+        closeResults();
+        return;
+      }
+      timer = window.setTimeout(() => search(query), 180);
+    });
+    input.addEventListener("keydown", (event) => {
+      const options = Array.from(results.querySelectorAll(".lr-autocomplete-option"));
+      if (event.key === "F1" && kind === "customer") {
+        event.preventDefault();
+        search(input.value.trim());
+      } else if (event.key === "Escape") {
+        closeResults();
+      } else if (options.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        activeIndex = (activeIndex + delta + options.length) % options.length;
+        options.forEach((option, index) => option.classList.toggle("active", index === activeIndex));
+        input.setAttribute("aria-activedescendant", options[activeIndex].id);
+      } else if (event.key === "Enter" && activeIndex >= 0) {
+        event.preventDefault();
+        options[activeIndex].click();
+      }
+    });
+    const searchButton = container.querySelector(".lr-autocomplete-search");
+    if (searchButton) searchButton.addEventListener("click", () => search(input.value.trim()));
+    document.addEventListener("pointerdown", (event) => {
+      if (!container.contains(event.target)) closeResults();
+    });
+    if (hiddenField.value) {
+      const selectedId = hiddenField.value;
+      let changed = false;
+      input.addEventListener("input", () => { changed = true; }, {once: true});
+      fetchMatches(kind, {id: selectedId})
+        .then((items) => {
+          const selected = items.find((item) => String(item.id) === selectedId);
+          if (changed || hiddenField.value !== selectedId) return;
+          if (selected) applySelection(selected, false);
+        })
+        .catch((error) => {
+          console.error("LR autocomplete could not load the saved selection.", error);
+          if (!changed && hiddenField.value === selectedId) {
+            renderStatus(results, "Could not load the saved selection. Type to search again.");
+            input.setAttribute("aria-expanded", "true");
+          }
+        });
+    }
+  });
+})();
+</script>
