@@ -3,7 +3,7 @@
   <div><div class="page-eyebrow">Transport operations</div><h2 class="mb-1">LR Details</h2><p class="text-secondary mb-0">Review and update the LR details and charges.</p></div>
   <a class="btn btn-outline-primary" href="{% url 'lr_status' %}">← LR Status</a>
 </div>
-<form method="post" enctype="multipart/form-data" id="lr-entry-form" class="lr-entry-form lr-reference-form" data-lookup-url="{% url 'lr_autocomplete' %}">
+<form method="post" enctype="multipart/form-data" id="lr-entry-form" class="lr-entry-form lr-reference-form" data-lookup-url="{% url 'lr_autocomplete' %}" data-imported-bill-amount="{% if imported_payment %}{{ imported_payment.bill_amount }}{% endif %}">
   {% csrf_token %}
   {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
   {% for error in form.lr_number.errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
@@ -61,6 +61,7 @@
             </div>
           </div>
           {% include "erp/_lr_field.html" with field=form.bill_amount %}
+          <div id="lr-payment-status" class="small text-secondary ms-auto" role="status" {% if not imported_payment %}hidden{% endif %}>{% if imported_payment %}{{ imported_payment.status }}{% endif %}</div>
           {% include "erp/_lr_field.html" with field=form.credit %}
           <div>
             {% include "erp/_lr_field.html" with field=form.documents %}
@@ -78,33 +79,5 @@
   </div>
 </form>
 {% include "erp/_lr_autocomplete_script.html" %}
-<script>
-(() => {
-  const form = document.getElementById("lr-entry-form");
-  if (!form) return;
-  const chargeIds = [
-    "id_lorry_freight", "id_hamali_dd", "id_receipt_charge", "id_service_charge",
-    "id_service_tax", "id_hamali_gd", "id_demurrage", "id_local_charges",
-  ];
-  const discountPercent = document.getElementById("id_discount_percent");
-  const subtotalField = form.querySelector('[data-lr-calculated="subtotal"]');
-  const discountField = form.querySelector('[data-lr-calculated="discount"]');
-  const billField = form.querySelector('[data-lr-calculated="bill"]');
-  const amount = (field) => {
-    const value = Number.parseFloat(field ? field.value : "");
-    return Number.isFinite(value) ? value : 0;
-  };
-  const roundCurrency = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
-  const updateTotals = () => {
-    const subtotal = roundCurrency(chargeIds.reduce((total, id) => total + amount(document.getElementById(id)), 0));
-    const discount = roundCurrency(subtotal * amount(discountPercent) / 100);
-    if (subtotalField) subtotalField.value = subtotal.toFixed(2);
-    if (discountField) discountField.value = discount.toFixed(2);
-    if (billField) billField.value = (subtotal - discount).toFixed(2);
-  };
-  form.addEventListener("input", updateTotals);
-  form.addEventListener("reset", () => window.setTimeout(updateTotals, 0));
-  updateTotals();
-})();
-</script>
+{% include "erp/_lr_billing_calculator_script.html" %}
 {% endblock %}

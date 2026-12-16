@@ -43,37 +43,38 @@ python manage.py runserver
 ```
 
 ## 4. First-time setup order
-1. Sign in to `/admin/` as a staff administrator and create employee accounts under **Authentication and Authorization → Users**. Leave **Staff status** unchecked for employee portal accounts.
+1. Sign in as a staff administrator and create employee accounts from **User Management**. The account form accepts a username and password and creates non-staff employee access.
 2. Create Customers. Use unique customer codes.
 3. Create Destinations and their billing codes, then add active branches in **Branch Master**.
 4. Create Rate Master rows for each customer + destination + billing type.
-5. Record received goods from **GR Entry** and review them in **GR Register**.
-6. Create transport receipts from **LR Entry** and track or update them in **LR Status**.
-7. Enter bills, then print them from **My Bills** or **Bills**.
-8. Enter cash book and TDS transactions.
+5. Upload the daily booking invoice report from **Import Invoices**. Uploads are stored as dated batches and do not create LRs.
+6. Record received goods from **GR Entry** and review them in **GR Register**.
+7. Open **LR Entry**, type an LR number from an uploaded invoice, review the auto-filled data, select its GR, and save. The latest upload is used when an LR number appears in more than one batch. Track or update saved LRs in **LR Status**.
+8. Enter bills, then print them from **My Bills** or **Bills**.
+9. Enter cash book and TDS transactions.
 
 ## Employee portal and access
-Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. Both employees and staff can create and review Goods Receipts with crossing number, G.R date, arrived date, godown number, vehicle number, token number, and transport; enter Lorry Receipts; and update LR statuses. LR Entry records LR number, book date, GR-linked consignor/consignee, articles, charged weight, packing, freight, invoice total, origin, and paid status. Selecting a GR fills its date, arrival, godown, vehicle, and transporter details and shows aggregate LR, article, weight, and freight totals for that GR. Consignor and consignee lookups support the search icon and F1 shortcut. Destination, branches, driver, delivery, remarks, and document attachment remain available under Additional Information. **Edit LR** from LR Status opens the detailed LR record form with bill dates, freight charges, discount totals, payment status, and attachments; printable invoices are still created separately from **Enter Bill**, where bill lines can be linked to LRs. LR attachments are downloaded through an authenticated route. The LR workflow reuses the consignment register and stores LR numbers in its existing AWB number field. Status labels are Booked, In Transit, Arrived, Out for delivery, Delivered, On Hold, and Returned. Employees can also view customers and destinations, and enter and print bills. New bills always use today's server-local date; employees cannot submit a different invoice date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Rate configuration, imports, cash book, TDS, reports, branch management, and Django administration remain limited to staff accounts. Staff accounts continue to use the admin workspace.
+Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. Staff administrators create employee accounts through **User Management** and review per-user bill, LR, GR, cash-book, and invoice-upload totals in **User Reports**. Both employees and staff can create and review Goods Receipts with crossing number, G.R date, arrived date, godown number, vehicle number, token number, and transport; enter Lorry Receipts; and update LR statuses. Staff upload daily invoice reports before LR entry. **LR Entry** accepts an uploaded LR number and fills available invoice details from the latest matching upload; the user selects its GR and reviews the details before saving. LR Entry records LR number, book date, GR-linked consignor/consignee, articles, actual and charged weight, goods value, packing, freight, invoice total, origin, and paid / To Pay status. Selecting a GR fills its date, arrival, godown, vehicle, and transporter details and shows aggregate LR, article, weight, and freight totals for that GR. Consignor and consignee lookups support the search icon and F1 shortcut. Destination, branches, driver, delivery, remarks, and document attachment remain available under Additional Information. **Edit LR** from LR Status opens the detailed LR record form with bill dates, freight charges, discount totals, payment status, and attachments; printable invoices are still created separately from **Enter Bill**, where bill lines can be linked to LRs. LR attachments are downloaded through an authenticated route. The LR workflow reuses the consignment register and stores LR numbers in its existing AWB number field. Status labels are Booked, In Transit, Arrived, Out for delivery, Delivered, On Hold, and Returned. Employees can also view customers and destinations, and enter and print bills. New bills always use today's server-local date; employees cannot submit a different invoice date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Rate configuration, imports, cash book, TDS, reports, branch management, and Django administration remain limited to staff accounts. Staff accounts continue to use the admin workspace.
 
 Bill line amounts are calculated as quantity × rate and rounded to two decimal places. Enter the tax amount explicitly; the ERP does not infer a GST rate or tax split.
 
 ## 5. Import file format
-The import screen accepts `.csv` and `.xlsx`. The first worksheet/header row should contain these fields (case-insensitive):
+The import screen accepts `.csv` and `.xlsx`, detects a report header below title rows, and stores each upload in a dated batch. Repeated LR numbers remain in history; LR Entry uses the latest uploaded batch/row. Supported fields are case-insensitive:
 
 | Column | Required | Example |
 |---|---|---|
-| awb_number | Yes | SRD00001 |
-| company_invoice_no | No | INV-2026-001 |
-| consignor | Yes | Dress World |
-| consignee | Yes | Retail Store |
-| destination | Yes | Surat |
-| articles | No | 2 |
-| actual_weight | No | 10.500 |
-| charged_weight | No | 12.000 |
-| invoice_value | No | 15000 |
-| billing_type | No | article / weight |
+| Report column | Stored as |
+|---|---|
+| LR No / `awb_number` | LR lookup key |
+| Main Invoice / `company_invoice_no` | Main invoice |
+| Consignor, Consignee, Destination | Names and linked master records when available |
+| Article No / `articles`; Act Wgt; Chg Wgt | Articles and weights |
+| Booking Date; Booked From; Description | Booking date, origin, and packing |
+| To Pay; Paid | Payment amounts; LR entry maps these to To Pay / Paid status |
+| Value of Goods; F O V; Less Amt; DD Amt | Invoice value and charge details |
+| E-Way Bill Status/No, SubStation, GST numbers, Area, Note | Retained on the dated imported invoice record |
 
-Destination names must exist in Destination Master before import. Existing AWB numbers are skipped. New customer names are created as basic customer records when they do not already exist. Review imported data before operational use.
+Destination names that are not in Destination Master are still retained in the upload history; select a destination in LR Entry before saving that LR. Uploading only stages invoice data and never creates LRs by itself.
 
 ## 6. Billing calculation currently included
 - Article: article count × article rate + configured GC + other fixed charge.

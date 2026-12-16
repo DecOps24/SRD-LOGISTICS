@@ -1,0 +1,135 @@
+<script>
+(() => {
+  const form = document.getElementById("lr-entry-form");
+  const lrNumber = document.getElementById("id_lr_number");
+  if (!form || !lrNumber) return;
+
+  const lookupStatus = document.getElementById("lr-invoice-lookup-status");
+  const paymentStatus = document.getElementById("lr-payment-status");
+  const lookupUrl = form.dataset.invoiceLookupUrl;
+  const fieldMap = {
+    company_invoice_no: "id_company_invoice_no",
+    book_date: "id_book_date",
+    articles: "id_articles",
+    actual_weight: "id_actual_weight",
+    charged_weight: "id_charged_weight",
+    invoice_value: "id_invoice_value",
+    billing_type: "id_billing_type",
+    packing: "id_packing",
+    contents: "id_contents",
+    lorry_freight: "id_lorry_freight",
+    hamali_dd: "id_hamali_dd",
+    invoice_total: "id_invoice_total",
+    from_location: "id_from_location",
+    paid: "id_paid",
+    credit: "id_credit",
+    remarks: "id_remarks",
+  };
+  let timer;
+  let controller;
+  let requestId = 0;
+  let loadedNumber = "";
+
+  const setField = (id, value) => {
+    const field = document.getElementById(id);
+    if (!field) return;
+    field.value = value === undefined || value === null ? "" : value;
+    field.dispatchEvent(new Event("input", {bubbles: true}));
+    field.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  const setAutocomplete = (kind, id, label, details) => {
+    const hidden = document.getElementById(`id_${kind}`);
+    const input = document.getElementById(`lr-${kind}-autocomplete`);
+    const detail = document.getElementById(`${kind}-customer-details`);
+    if (hidden) hidden.value = id || "";
+    if (input) input.value = label || "";
+    if (detail) {
+      detail.textContent = details || "";
+      detail.hidden = !details;
+    }
+  };
+  const clearLoadedInvoice = () => {
+    form.dataset.importedBillAmount = "";
+    Object.values(fieldMap).forEach((id) => setField(id, ""));
+    setAutocomplete("consignor", "", "", "");
+    setAutocomplete("consignee", "", "", "");
+    setAutocomplete("destination", "", "", "");
+    if (paymentStatus) {
+      paymentStatus.hidden = true;
+      paymentStatus.textContent = "";
+      paymentStatus.classList.remove("lr-payment-paid", "lr-payment-due");
+    }
+    loadedNumber = "";
+  };
+
+  const lookup = async (value, currentRequest) => {
+    controller = new AbortController();
+    const url = new URL(lookupUrl, window.location.origin);
+    url.searchParams.set("lr_number", value);
+    lookupStatus.textContent = "Looking up the latest uploaded invoice...";
+    try {
+      const response = await fetch(url, {
+        headers: {"Accept": "application/json"},
+        signal: controller.signal,
+      });
+      const invoice = await response.json();
+      if (currentRequest !== requestId) return;
+      if (!response.ok) {
+        lookupStatus.textContent = response.status === 404
+          ? "No uploaded invoice found. You can continue with manual entry."
+          : invoice.error || "Invoice lookup failed. Please try again.";
+        return;
+      }
+
+      Object.entries(fieldMap).forEach(([key, id]) => setField(id, invoice[key]));
+      setAutocomplete("consignor", invoice.consignor_id, invoice.consignor_label, invoice.consignor_details);
+      setAutocomplete("consignee", invoice.consignee_id, invoice.consignee_label, invoice.consignee_details);
+      setAutocomplete("destination", invoice.destination_id, invoice.destination_label, "");
+      form.dataset.importedBillAmount = invoice.bill_amount;
+      if (paymentStatus) {
+        paymentStatus.textContent = invoice.payment_status;
+        paymentStatus.hidden = false;
+        paymentStatus.classList.toggle("lr-payment-paid", invoice.paid === "Y");
+        paymentStatus.classList.toggle("lr-payment-due", invoice.paid !== "Y");
+      }
+      form.dispatchEvent(new Event("input", {bubbles: true}));
+      loadedNumber = invoice.lr_number;
+      lookupStatus.textContent = "Latest uploaded invoice details loaded.";
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      console.error("Imported invoice lookup failed.", error);
+      if (currentRequest === requestId) lookupStatus.textContent = "Invoice lookup failed. Please try again.";
+    }
+  };
+
+  lrNumber.addEventListener("input", () => {
+    const value = lrNumber.value.trim();
+    if (loadedNumber && value.toLowerCase() !== loadedNumber.toLowerCase()) clearLoadedInvoice();
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    const currentRequest = ++requestId;
+    if (!value) {
+      lookupStatus.textContent = "Type an imported LR number to load its latest invoice details.";
+      return;
+    }
+    timer = window.setTimeout(() => lookup(value, currentRequest), 300);
+  });
+
+  form.addEventListener("reset", () => {
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    requestId += 1;
+    window.setTimeout(() => {
+      loadedNumber = "";
+      form.dataset.importedBillAmount = "";
+      if (paymentStatus) {
+        paymentStatus.hidden = true;
+        paymentStatus.textContent = "";
+        paymentStatus.classList.remove("lr-payment-paid", "lr-payment-due");
+      }
+      lookupStatus.textContent = "Type an imported LR number to load its details.";
+      form.dispatchEvent(new Event("input", {bubbles: true}));
+    }, 0);
+  });
+})();
+</script>

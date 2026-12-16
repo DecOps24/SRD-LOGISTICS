@@ -37,6 +37,53 @@ class Branch(models.Model):
     def __str__(self): return f"{self.code} - {self.name}"
     class Meta: ordering = ["name"]
 
+class InvoiceImportBatch(models.Model):
+    file_name = models.CharField(max_length=255)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    class Meta:
+        ordering = ["-uploaded_at","-id"]
+    def __str__(self): return f"{self.file_name} ({self.uploaded_at:%Y-%m-%d})"
+
+class ImportedInvoice(models.Model):
+    batch = models.ForeignKey(InvoiceImportBatch, on_delete=models.CASCADE, related_name="invoices")
+    row_number = models.PositiveIntegerField()
+    lr_number = models.CharField(max_length=60, db_index=True)
+    substation = models.CharField(max_length=120, blank=True)
+    eway_bill_status = models.CharField(max_length=60, blank=True)
+    eway_bill_number = models.CharField(max_length=60, blank=True)
+    article_count = models.PositiveIntegerField(default=1)
+    billing_type = models.CharField(max_length=12, default="article", choices=[("article","Per Article"),("weight","Charged Weight")])
+    main_invoice = models.CharField(max_length=60, blank=True)
+    booking_date = models.DateField(null=True, blank=True)
+    booked_from = models.CharField(max_length=120, blank=True)
+    consignee_name = models.CharField(max_length=180, blank=True)
+    consignee_gst = models.CharField(max_length=20, blank=True)
+    consignor_name = models.CharField(max_length=180, blank=True)
+    consignor_gst = models.CharField(max_length=20, blank=True)
+    destination_name = models.CharField(max_length=120, blank=True)
+    description = models.TextField(blank=True)
+    to_pay = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    paid_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    paid_flag = models.BooleanField(default=False)
+    invoice_total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    fov = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    less_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    actual_weight = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    charged_weight = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    goods_value = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    dd_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    consignee = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.SET_NULL, related_name="imported_invoices_as_consignee")
+    consignor = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.SET_NULL, related_name="imported_invoices_as_consignor")
+    destination = models.ForeignKey(Destination, null=True, blank=True, on_delete=models.SET_NULL, related_name="imported_invoices")
+    area = models.CharField(max_length=120, blank=True)
+    note = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-batch__uploaded_at","-batch_id","-row_number","-id"]
+
+    def __str__(self): return self.lr_number
+
 class GoodsReceipt(models.Model):
     GOOD = "good"
     DAMAGED = "damaged"

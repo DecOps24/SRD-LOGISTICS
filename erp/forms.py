@@ -1,8 +1,10 @@
 from django import forms
+from django.contrib.auth import get_user_model
+from django.contrib.auth.forms import UserCreationForm
 from decimal import Decimal
 from django.utils import timezone
 import re
-from .models import Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, CashBookEntry, TDSEntry, SalesInvoice
+from .models import Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, CashBookEntry, TDSEntry, SalesInvoice
 class StyledModelForm(forms.ModelForm):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
@@ -17,6 +19,18 @@ class StyledModelForm(forms.ModelForm):
             if widget_class not in classes:
                 classes.insert(0,widget_class)
             field.widget.attrs["class"]=" ".join(classes)
+
+class StaffUserCreationForm(UserCreationForm):
+    class Meta:
+        model=get_user_model()
+        fields=("username",)
+
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.fields["username"].help_text=""
+        for field in self.fields.values():
+            field.widget.attrs["class"]="form-control"
+
 class CustomerForm(StyledModelForm):
     class Meta:
         model=Customer
@@ -68,26 +82,60 @@ class EmployeeConsignmentForm(ConsignmentForm):
         fields=[field for field in ConsignmentForm.Meta.fields if field != "invoice_value"]
 
 class LorryReceiptForm(StyledModelForm):
-    lr_number=forms.CharField(label="LR No",required=False,disabled=True,widget=forms.TextInput(attrs={"class":"form-control","placeholder":"Generated automatically"}))
+    lr_number=forms.CharField(label="LR No",widget=forms.TextInput(attrs={
+        "class":"form-control","placeholder":"Enter LR No","autofocus":True,
+    }))
     paid=forms.TypedChoiceField(
         label="Paid (Y/N)",choices=(("N","N"),("Y","Y")),
         coerce=lambda value:value=="Y",required=False,empty_value=False,widget=forms.Select,
+    )
+    credit=forms.TypedChoiceField(
+        label="Credit (Y/N)",choices=(("N","N"),("Y","Y")),
+        coerce=lambda value:value=="Y",required=False,empty_value=False,widget=forms.Select,
+    )
+    sub_total=forms.DecimalField(
+        label="Sub Total",max_digits=14,decimal_places=2,required=False,disabled=True,
+        widget=forms.NumberInput(attrs={"data-lr-calculated":"subtotal","step":"0.01"}),
+    )
+    discount_amount=forms.DecimalField(
+        label="Discount Amount",max_digits=14,decimal_places=2,required=False,disabled=True,
+        widget=forms.NumberInput(attrs={"data-lr-calculated":"discount","step":"0.01"}),
+    )
+    bill_amount=forms.DecimalField(
+        label="Bill Amount",max_digits=14,decimal_places=2,required=False,disabled=True,
+        widget=forms.NumberInput(attrs={"data-lr-calculated":"bill","step":"0.01"}),
     )
 
     class Meta:
         model=Consignment
         fields=[
-            "goods_receipt","destination","book_date","godown_no","consignor","consignee","articles",
-            "charged_weight","packing","lorry_freight","invoice_total","from_location","paid",
-            "booking_branch","delivery_branch","driver_name","driver_mobile","delivery_date","documents","remarks",
+            "goods_receipt","destination","articles","book_date","arrived_date","actual_weight","bill_no","bill_date",
+            "company_invoice_no","consignor","consignee","invoice_total","transport","contents","service_tax_details",
+            "lorry_freight","hamali_dd","receipt_charge","service_charge","service_tax","hamali_gd","demurrage",
+            "local_charges","discount_percent","paid","credit","godown_no","charged_weight","invoice_value",
+            "billing_type","packing","from_location","booking_branch","delivery_branch","driver_name",
+            "driver_mobile","delivery_date","documents","remarks",
         ]
         widgets={
             "book_date":forms.DateInput(attrs={"type":"date"}),
+            "arrived_date":forms.DateInput(attrs={"type":"date"}),
+            "bill_date":forms.DateInput(attrs={"type":"date"}),
             "delivery_date":forms.DateInput(attrs={"type":"date"}),
             "articles":forms.NumberInput(attrs={"min":"1","step":"1"}),
+            "actual_weight":forms.NumberInput(attrs={"min":"0","step":"0.001"}),
             "charged_weight":forms.NumberInput(attrs={"min":"0","step":"0.001"}),
+            "invoice_value":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
             "lorry_freight":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "hamali_dd":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "receipt_charge":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "service_charge":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "service_tax":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "hamali_gd":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "demurrage":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "local_charges":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "discount_percent":forms.NumberInput(attrs={"min":"0","max":"100","step":"0.01"}),
             "invoice_total":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
+            "contents":forms.TextInput(attrs={"placeholder":"Enter contents"}),
             "documents":forms.ClearableFileInput(attrs={"class":"form-control"}),
         }
 
@@ -95,27 +143,57 @@ class LorryReceiptForm(StyledModelForm):
         super().__init__(*args,**kwargs)
         if self.instance.pk:
             self.initial["paid"]="Y" if self.instance.paid else "N"
-        else:
+            self.initial["credit"]="Y" if self.instance.credit else "N"
+        elif not self.is_bound:
             self.initial.setdefault("paid","N")
+            self.initial.setdefault("credit","N")
+            self.initial.setdefault("billing_type",Consignment.ARTICLE)
+        for field_name in (
+            "actual_weight","charged_weight","invoice_value","invoice_total","lorry_freight","hamali_dd",
+            "receipt_charge","service_charge","service_tax","hamali_gd","demurrage","local_charges",
+            "discount_percent","arrived_date","bill_no","bill_date","transport","contents","service_tax_details",
+        ):
+            self.fields[field_name].required=False
         self.fields["goods_receipt"].queryset=GoodsReceipt.objects.order_by("-received_date","-id")
         self.fields["goods_receipt"].required=False
         self.fields["consignor"].queryset=Customer.objects.filter(is_active=True)
         self.fields["consignee"].queryset=Customer.objects.filter(is_active=True)
         self.fields["destination"].queryset=Destination.objects.filter(is_active=True)
         self.fields["destination"].required=False
+        self.fields["billing_type"].required=False
         self.fields["booking_branch"].queryset=Branch.objects.filter(is_active=True)
         self.fields["delivery_branch"].queryset=Branch.objects.filter(is_active=True)
         for field_name in ("goods_receipt","consignor","consignee","destination","booking_branch","delivery_branch"):
+            self.fields[field_name].widget=forms.HiddenInput()
+        for field_name in (
+            "charged_weight","invoice_value","billing_type","packing","from_location","remarks","godown_no",
+            "booking_branch","delivery_branch","driver_name","driver_mobile","delivery_date",
+        ):
             self.fields[field_name].widget=forms.HiddenInput()
         self.fields["consignor"].required=False
         self.fields["consignee"].required=False
         self.fields["goods_receipt"].label="GR No"
         self.fields["book_date"].label="Book Date"
+        self.fields["arrived_date"].label="Arrived Date"
         self.fields["articles"].label="Articles"
+        self.fields["actual_weight"].label="Weight"
+        self.fields["billing_type"].label="Billing Type"
         self.fields["charged_weight"].label="Charged Weight"
-        self.fields["lorry_freight"].label="Freight"
+        self.fields["bill_no"].label="Bill No"
+        self.fields["bill_date"].label="Bill Date"
+        self.fields["lorry_freight"].label="Lorry Freight"
+        self.fields["hamali_dd"].label="Hamali D.D"
+        self.fields["receipt_charge"].label="Receipt Charge"
+        self.fields["service_charge"].label="Service Charge"
+        self.fields["service_tax"].label="Service Tax"
+        self.fields["hamali_gd"].label="Hamali G.D"
+        self.fields["demurrage"].label="Demurrage"
+        self.fields["local_charges"].label="Local Charges"
+        self.fields["discount_percent"].label="Discount %"
         self.fields["invoice_total"].label="Invoice Total"
-        self.fields["from_location"].label="From"
+        self.fields["invoice_value"].label="Value of Goods"
+        self.fields["company_invoice_no"].label="Invoice No"
+        self.fields["from_location"].label="Booked From"
         self.fields["driver_name"].label="Driver Name"
         self.fields["documents"].label="Documents"
         self.fields["godown_no"].label="Godown No"
@@ -123,15 +201,32 @@ class LorryReceiptForm(StyledModelForm):
         self.fields["delivery_branch"].label="Delivery Branch"
         self.fields["driver_mobile"].label="Driver Mobile"
         self.fields["delivery_date"].label="Delivery Date"
-        for field_name in ("charged_weight","lorry_freight","invoice_total"):
+        self.fields["contents"].label="Contents"
+        self.fields["service_tax_details"].label="S.T Details"
+        self.fields["transport"].label="Transport"
+        self.fields["discount_amount"].label="Discount Amount"
+        self.fields["bill_amount"].label="Bill Amount"
+        self.fields["sub_total"].label="Sub Total"
+        for field_name in (
+            "actual_weight","charged_weight","invoice_value","invoice_total","lorry_freight","hamali_dd",
+            "receipt_charge","service_charge","service_tax","hamali_gd","demurrage","local_charges",
+        ):
             self.fields[field_name].min_value=Decimal("0")
+        self.fields["discount_percent"].min_value=Decimal("0")
+        self.fields["discount_percent"].max_value=Decimal("100")
 
     def clean_lr_number(self):
         value=self.cleaned_data.get("lr_number","")
         if not value:
             return value
-        if not re.fullmatch(r"LR-\d{8}-[A-F0-9]{8}",value):
-            raise forms.ValidationError("LR number format is invalid.")
+        is_generated_reference=re.fullmatch(r"LR-\d{8}-[A-F0-9]{8}",value)
+        imported=ImportedInvoice.objects.filter(lr_number__iexact=value).order_by(
+            "-batch__uploaded_at","-batch_id","-row_number","-id",
+        ).first()
+        if not is_generated_reference and not imported:
+            raise forms.ValidationError("Enter an LR number from an imported invoice or use the generated LR number.")
+        if imported:
+            value=imported.lr_number
         if self.instance.pk and value != self.instance.awb_number:
             raise forms.ValidationError("The LR number cannot be changed.")
         if Consignment.objects.exclude(pk=self.instance.pk).filter(awb_number=value).exists():
@@ -140,11 +235,20 @@ class LorryReceiptForm(StyledModelForm):
 
     def clean(self):
         cleaned_data=super().clean()
-        for field_name in ("charged_weight","invoice_total","lorry_freight"):
+        amount_fields=(
+            "invoice_value","invoice_total","lorry_freight","hamali_dd","receipt_charge","service_charge",
+            "service_tax","hamali_gd","demurrage","local_charges","discount_percent",
+        )
+        for field_name in amount_fields:
             if cleaned_data.get(field_name) is None:
                 cleaned_data[field_name]=Decimal("0.00")
+        for field_name in ("actual_weight","charged_weight"):
+            if cleaned_data.get(field_name) is None:
+                cleaned_data[field_name]=Decimal("0.000")
         if cleaned_data.get("articles") is None:
             cleaned_data["articles"]=1
+        if not cleaned_data.get("billing_type"):
+            cleaned_data["billing_type"]=Consignment.ARTICLE
         if cleaned_data.get("book_date") is None:
             cleaned_data["book_date"]=timezone.localdate()
         for field_name,message in (
@@ -156,14 +260,14 @@ class LorryReceiptForm(StyledModelForm):
                 self.add_error(field_name,message)
         if not cleaned_data.get("destination"):
             self.add_error("destination","Select a destination.")
-        money_fields=["invoice_total","lorry_freight"]
-        for field_name in money_fields:
+        for field_name in amount_fields:
             value=cleaned_data.get(field_name)
             if value is not None and value < 0:
                 self.add_error(field_name,"Amount cannot be negative.")
-        weight=cleaned_data.get("charged_weight")
-        if weight is not None and weight < 0:
-            self.add_error("charged_weight","Weight cannot be negative.")
+        for field_name in ("actual_weight","charged_weight"):
+            weight=cleaned_data.get(field_name)
+            if weight is not None and weight < 0:
+                self.add_error(field_name,"Weight cannot be negative.")
         return cleaned_data
 
 class LorryReceiptStatusForm(StyledModelForm):
@@ -213,6 +317,7 @@ class LorryReceiptStatusForm(StyledModelForm):
             "demurrage":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
             "local_charges":forms.NumberInput(attrs={"min":"0","step":"0.01"}),
             "discount_percent":forms.NumberInput(attrs={"min":"0","max":"100","step":"0.01"}),
+            "contents":forms.TextInput(attrs={"placeholder":"Enter contents"}),
             "documents":forms.ClearableFileInput(attrs={"class":"form-control"}),
         }
 

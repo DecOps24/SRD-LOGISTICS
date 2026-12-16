@@ -1,15 +1,18 @@
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
 from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from openpyxl import Workbook
 
 from .forms import CashBookForm, EmployeeConsignmentForm, GoodsReceiptForm, LorryReceiptForm, LorryReceiptStatusForm, RateMasterForm, TDSForm
-from .models import BillingSchedule, Branch, Consignment, Customer, Destination, GoodsReceipt, InvoiceLine, SalesInvoice
+from .models import BillingSchedule, Branch, CashBookEntry, Consignment, Customer, Destination, GoodsReceipt, ImportedInvoice, InvoiceImportBatch, InvoiceLine, SalesInvoice
 
 
 class ActiveFieldAndDateWidgetTests(TestCase):
@@ -70,6 +73,220 @@ class EmployeePortalTests(TestCase):
         self.assertEqual(self.client.get(reverse("rates")).status_code, 403)
         self.assertEqual(self.client.get(reverse("cashbook")).status_code, 403)
         self.assertEqual(self.client.get(reverse("reports")).status_code, 403)
+
+
+class StaffUserManagementTests(TestCase):
+    def setUp(self):
+        self.admin = get_user_model().objects.create_user(
+            username="staff-admin",
+            password="pass",
+            is_staff=True,
+        )
+        self.client.force_login(self.admin)
+
+    def test_staff_can_create_employee_username_and_password(self):
+        response = self.client.post(reverse("user_management"), {
+            "username":"new-employee",
+            "password1":"LogisticsStrong!2026",
+            "password2":"LogisticsStrong!2026",
+        })
+
+        self.assertRedirects(response, reverse("user_management"))
+        user = get_user_model().objects.get(username="new-employee")
+        self.assertTrue(user.is_active)
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.check_password("LogisticsStrong!2026"))
+
+    def test_user_reports_show_per_user_and_total_created_records(self):
+        employee = get_user_model().objects.create_user(username="report-employee", password="pass")
+        customer = Customer.objects.create(code="REPORT-C-1", name="Report Customer")
+        destination = Destination.objects.create(name="Report Destination", billing_code="RPT")
+        SalesInvoice.objects.create(invoice_no="REPORT-INV-1", customer=customer, created_by=employee)
+        Consignment.objects.create(
+            awb_number="REPORT-LR-1",
+            consignor=customer,
+            consignee=customer,
+            destination=destination,
+            created_by=employee,
+        )
+        GoodsReceipt.objects.create(gr_number="REPORT-GR-1", received_by=employee)
+        CashBookEntry.objects.create(
+            voucher_no="REPORT-CB-1",
+            entry_type=CashBookEntry.RECEIPT,
+            classification="Test",
+            particulars="User report test",
+            amount=Decimal("10.00"),
+            created_by=employee,
+        )
+        InvoiceImportBatch.objects.create(file_name="report.xlsx", uploaded_by=employee)
+
+        response = self.client.get(reverse("user_reports"))
+
+        self.assertEqual(response.status_code, 200)
+        report_user = next(user for user in response.context["users"] if user.pk == employee.pk)
+        self.assertEqual(report_user.bill_count, 1)
+        self.assertEqual(report_user.lr_count, 1)
+        self.assertEqual(report_user.goods_receipt_count, 1)
+        self.assertEqual(report_user.cashbook_count, 1)
+        self.assertEqual(report_user.invoice_upload_count, 1)
+        self.assertEqual(report_user.total_activity, 5)
+        self.assertEqual(response.context["summary"]["bills"], 1)
+        self.assertContains(response, "Bills Entered")
+        self.assertContains(response, "Unassigned / legacy records")
+
+    def test_employee_cannot_manage_users_or_view_user_reports(self):
+        employee = get_user_model().objects.create_user(username="regular-employee", password="pass")
+        self.client.force_login(employee)
+
+        self.assertEqual(self.client.get(reverse("user_management")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("user_management"), {}).status_code, 403)
+        self.assertEqual(self.client.get(reverse("user_reports")).status_code, 403)
+
+
+class ConsignmentImportTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="import-admin", password="pass", is_staff=True)
+        self.client.force_login(user)
+        self.destination = Destination.objects.create(name="Palakkad", billing_code="PKD")
+
+    def test_sidebar_orders_import_before_lr_status(self):
+        response = self.client.get(reverse("import_consignments"))
+        content = response.content.decode().split('aria-label="Admin navigation">', 1)[1]
+
+        self.assertLess(content.index("Rate Master"), content.index("Import Invoices"))
+        self.assertLess(content.index("Import Invoices"), content.index("LR Entry"))
+        self.assertLess(content.index("Import Invoices"), content.index("LR Status"))
+        self.assertContains(response, 'class="active" href="/consignments/import/"')
+
+    def test_employee_can_upload_invoices_and_see_sidebar_option(self):
+        employee=get_user_model().objects.create_user(username="invoice-uploader",password="pass")
+        self.client.force_login(employee)
+
+        page=self.client.get(reverse("import_consignments"))
+        self.assertEqual(page.status_code,200)
+        self.assertContains(page,'class="active" href="/consignments/import/"')
+        employee_navigation=page.content.decode().split('aria-label="Employee navigation">',1)[1]
+        self.assertLess(employee_navigation.index("Import Invoices"),employee_navigation.index("LR Entry"))
+
+        upload=SimpleUploadedFile(
+            "employee-invoices.csv",
+            b"lr_number,consignor,consignee,destination,to_pay\nEMP-LR-01,Sender,Receiver,Palakkad,125\n",
+        )
+        response=self.client.post(reverse("import_consignments"),{"file":upload})
+
+        self.assertRedirects(response,reverse("import_consignments"))
+        batch=InvoiceImportBatch.objects.get(file_name="employee-invoices.csv")
+        self.assertEqual(batch.uploaded_by,employee)
+        self.assertTrue(ImportedInvoice.objects.filter(batch=batch,lr_number="EMP-LR-01").exists())
+
+    def test_imports_booking_invoice_report_and_categorizes_payment_amounts(self):
+        Customer.objects.create(code="IMP-S-1", name="Existing sender")
+        Customer.objects.create(code="IMP-R-1", name="Existing receiver")
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append([None, "Booking Invoice Report -"])
+        sheet.append([
+            "index", "LR No", "SubStation", "E-Way Bill Status", "E-Way Bill No",
+            "Article No", "Main Invoice", "Booking Date", "Booked From", "Consignee",
+            "Consignor", "Destination", "Description", "To Pay", "Paid", "F O V",
+            "Less Amt", "Act Wgt", "Chg Wgt", "Value of Goods", "DD Amt",
+            "Consignee GST", "Consignor GST", "Area", "Note **",
+        ])
+        sheet.append([
+            1, "G1125440", "Koduvayur", "", "612219260878", 1, "AHJP/PKD/2627/121",
+            "16-11-2026", "Saroli - ST", "Classic Readymade", "NIYATI CREATION",
+            "Palakkad", "Bale - Garments", 981, 0, 20, 0, 82, 85, 28980, 0,
+            "32SWCPS4184R1ZD", "24AVZPJ8293J1ZM", "COURT ROAD", "Fragile",
+        ])
+        sheet.append([
+            2, "G1125441", "Pattambi", "", "652219260867", 2, "AHJP/PKD/2627/121",
+            "17-11-2026", "Saroli - ST", "Classic Readymade", "NIYATI CREATION",
+            "Palakkad", "General goods", 0, 250, 19, 0, 75, 75, 26565, 5,
+            "32SWCPS4184R1ZD", "24AVZPJ8293J1ZM", "", "",
+        ])
+        sheet.append(["Total : 2"])
+        stream = BytesIO()
+        workbook.save(stream)
+        upload = SimpleUploadedFile(
+            "booking-report.xlsx",
+            stream.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        response = self.client.post(reverse("import_consignments"), {"file": upload})
+
+        self.assertRedirects(response, reverse("import_consignments"))
+        self.assertEqual(Consignment.objects.count(), 0)
+        self.assertEqual(InvoiceImportBatch.objects.count(), 1)
+        self.assertEqual(ImportedInvoice.objects.count(), 2)
+        to_pay = ImportedInvoice.objects.get(lr_number="G1125440")
+        self.assertEqual(to_pay.main_invoice, "AHJP/PKD/2627/121")
+        self.assertEqual(to_pay.booking_date, date(2026, 11, 16))
+        self.assertEqual(to_pay.article_count, 1)
+        self.assertEqual(to_pay.substation, "Koduvayur")
+        self.assertEqual(to_pay.eway_bill_number, "612219260878")
+        self.assertEqual(to_pay.booked_from, "Saroli - ST")
+        self.assertEqual(to_pay.description, "Bale - Garments")
+        self.assertEqual(to_pay.charged_weight, Decimal("85"))
+        self.assertEqual(to_pay.actual_weight, Decimal("82"))
+        self.assertEqual(to_pay.goods_value, Decimal("28980"))
+        self.assertEqual(to_pay.invoice_total, Decimal("981"))
+        self.assertEqual(to_pay.fov, Decimal("20"))
+        self.assertEqual(to_pay.consignee_gst, "32SWCPS4184R1ZD")
+        self.assertEqual(to_pay.area, "COURT ROAD")
+        self.assertEqual(to_pay.note, "Fragile")
+        self.assertEqual(to_pay.consignor.code, "IMP-S-2")
+        self.assertEqual(to_pay.consignee.code, "IMP-R-2")
+        paid = ImportedInvoice.objects.get(lr_number="G1125441")
+        self.assertFalse(paid.to_pay)
+        self.assertEqual(paid.paid_amount, Decimal("250"))
+        lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number":"G1125440"})
+        self.assertEqual(lookup.json()["credit"], "Y")
+        self.assertEqual(lookup.json()["paid"], "N")
+        paid_lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number":"G1125441"})
+        self.assertEqual(paid_lookup.json()["credit"], "N")
+        self.assertEqual(paid_lookup.json()["paid"], "Y")
+        self.assertEqual(paid_lookup.json()["bill_amount"], "0.00")
+        self.assertEqual(paid_lookup.json()["payment_status"], "Already Paid")
+        self.assertContains(self.client.get(reverse("import_consignments")), "Recent daily uploads")
+
+    def test_import_keeps_support_for_existing_csv_column_names(self):
+        csv_content = (
+            "awb_number,company_invoice_no,consignor,consignee,destination,articles,"
+            "actual_weight,charged_weight,invoice_value,billing_type\n"
+            "CSV-LR-1,INV-1,Sender,Receiver,Palakkad,3,12.5,13,1500,weight\n"
+        )
+        upload = SimpleUploadedFile("legacy.csv", csv_content.encode("utf-8"))
+
+        response = self.client.post(reverse("import_consignments"), {"file": upload})
+
+        self.assertRedirects(response, reverse("import_consignments"))
+        item = ImportedInvoice.objects.get(lr_number="CSV-LR-1")
+        self.assertEqual(item.main_invoice, "INV-1")
+        self.assertEqual(item.billing_type, Consignment.WEIGHT)
+        self.assertEqual(item.goods_value, Decimal("1500"))
+
+    def test_repeated_lr_upload_keeps_history_and_latest_lookup_wins(self):
+        first_upload = SimpleUploadedFile(
+            "first.csv",
+            b"lr_number,consignor,consignee,destination,main_invoice,to_pay\nLR-REPEAT,Sender,Receiver,Palakkad,INV-OLD,100\n",
+        )
+        self.client.post(reverse("import_consignments"), {"file": first_upload})
+        second_upload = SimpleUploadedFile(
+            "second.csv",
+            b"lr_number,consignor,consignee,destination,main_invoice,to_pay\nLR-REPEAT,Sender,Receiver,Palakkad,INV-NEW,250\n",
+        )
+
+        response = self.client.post(reverse("import_consignments"), {"file": second_upload})
+        lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number": "LR-REPEAT"})
+
+        self.assertEqual(response.status_code, 302, response.content.decode()[:500])
+        self.assertEqual(InvoiceImportBatch.objects.count(), 2)
+        self.assertEqual(ImportedInvoice.objects.count(), 2)
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.json()["company_invoice_no"], "INV-NEW")
+        self.assertEqual(lookup.json()["invoice_total"], "250.00")
 
 
 class GoodsReceiptTests(TestCase):
@@ -180,21 +397,26 @@ class LorryReceiptTests(TestCase):
         form = LorryReceiptForm()
         self.assertIn("documents", form.fields)
         self.assertEqual(form.fields["documents"].widget.input_type, "file")
-        for field in ("goods_receipt","book_date","godown_no","consignor","consignee","articles","charged_weight","packing","lorry_freight","invoice_total","from_location","paid"):
+        self.assertEqual(form.fields["contents"].widget.input_type, "text")
+        for field in ("goods_receipt","book_date","godown_no","company_invoice_no","consignor","consignee","articles","actual_weight","charged_weight","invoice_value","billing_type","packing","lorry_freight","hamali_dd","invoice_total","from_location","paid","credit"):
             self.assertIn(field, form.fields)
-        for field in ("bill_no","bill_date","credit","hamali_dd","receipt_charge","service_charge","service_tax","discount_percent"):
-            self.assertNotIn(field, form.fields)
+        for field in ("bill_no","bill_date","arrived_date","transport","contents","service_tax_details","receipt_charge","service_charge","service_tax","hamali_gd","demurrage","local_charges","discount_percent","sub_total","discount_amount","bill_amount"):
+            self.assertIn(field, form.fields)
         page = self.client.get(reverse("lr_entry"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Documents")
-        self.assertContains(page, "Booking Branch")
+        self.assertContains(page, "lr-simple-entry-form")
+        self.assertContains(page, "lr-bill-highlight")
+        self.assertNotContains(page, "Booking Branch")
         self.assertContains(page, "CLEAR")
         self.assertContains(page, "CLOSE")
         for label in (
-            "GR No","G.R Date","Arrived Date","Godown No","Vehicle No","Transporter",
-            "Total LR","Total Articles","Total Weight","Total Freight","LR No","Book Date",
-            "Consignor","Consignee","Articles","Charged Weight","Packing","Freight",
-            "Invoice Total","From","Paid (Y/N)",
+            "LR No","Book Date","Bill No","GR No","Arrived Date","Bill Date","Articles",
+            "Weight","Invoice No","Consignor",
+            "Transport","Consignee","Contents","Invoice Total","S.T Details","Paid (Y/N)",
+            "Lorry Freight","Hamali D.D","Receipt Charge","Service Charge",
+            "Service Tax","Hamali G.D","Demurrage","Local Charges","Sub Total","Discount %",
+            "Discount Amount","Bill Amount","Credit (Y/N)",
         ):
             self.assertContains(page, label)
         self.assertContains(page, "F1 → Search")
@@ -204,12 +426,13 @@ class LorryReceiptTests(TestCase):
         self.assertContains(page, 'id="lr-gr-autocomplete"')
         self.assertEqual(form.fields["consignor"].widget.input_type, "hidden")
         expected_field_order=(
-            "lr-gr-autocomplete","gr-received-date","gr-arrived-date","gr-godown-no",
-            "gr-vehicle-no","gr-transporter","gr-total-lr","gr-total-articles","gr-total-weight",
-            "gr-total-freight","id_lr_number","id_book_date","id_godown_no",
-            "lr-consignor-autocomplete","lr-consignee-autocomplete","id_articles",
-            "id_charged_weight","id_packing","id_lorry_freight","id_invoice_total",
-            "id_from_location","id_paid",
+            "id_lr_number","id_book_date","id_bill_no","lr-gr-autocomplete","id_arrived_date",
+            "id_bill_date","id_articles","id_actual_weight","id_company_invoice_no",
+            "lr-consignor-autocomplete","id_transport","lr-consignee-autocomplete","id_contents","id_invoice_total",
+            "id_service_tax_details","id_paid","id_lorry_freight",
+            "id_hamali_dd","id_receipt_charge","id_service_charge","id_service_tax","id_hamali_gd",
+            "id_demurrage","id_local_charges","id_sub_total","id_discount_percent",
+            "id_discount_amount","id_bill_amount","id_credit","id_documents",
         )
         self.assertEqual(
             [page.content.index(f'id="{field_id}"'.encode()) for field_id in expected_field_order],
@@ -234,6 +457,127 @@ class LorryReceiptTests(TestCase):
         self.assertTrue(lr.paid)
         self.assertIsNone(lr.sales_invoice_id)
         self.assertFalse(SalesInvoice.objects.exists())
+
+    def test_imported_invoice_lookup_prefills_and_accepts_uploaded_lr_number(self):
+        batch = InvoiceImportBatch.objects.create(file_name="booking-report.xlsx")
+        ImportedInvoice.objects.create(
+            batch=batch,
+            row_number=3,
+            lr_number="G1125440",
+            substation="Koduvayur",
+            eway_bill_number="612219260878",
+            article_count=4,
+            main_invoice="AHJP/PKD/2627/121",
+            booking_date=date(2026, 11, 16),
+            booked_from="Saroli - ST",
+            consignee_name=self.consignee.name,
+            consignor_name=self.consignor.name,
+            destination_name=self.destination.name,
+            description="Bale - Garments",
+            to_pay=Decimal("981"),
+            invoice_total=Decimal("981"),
+            fov=Decimal("20"),
+            actual_weight=Decimal("82"),
+            charged_weight=Decimal("85"),
+            goods_value=Decimal("28980"),
+            dd_amount=Decimal("5"),
+            consignee=self.consignee,
+            consignor=self.consignor,
+            destination=self.destination,
+        )
+
+        lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number": "G1125440"})
+        page = self.client.get(reverse("lr_entry"))
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.json()["company_invoice_no"], "AHJP/PKD/2627/121")
+        self.assertEqual(lookup.json()["contents"], "Bale - Garments")
+        self.assertEqual(lookup.json()["consignor_id"], self.consignor.pk)
+        self.assertEqual(lookup.json()["destination_id"], self.destination.pk)
+        self.assertEqual(lookup.json()["credit"], "Y")
+        self.assertEqual(lookup.json()["bill_amount"], "981.00")
+        self.assertEqual(lookup.json()["payment_status"], "Balance Due: 981.00")
+        self.assertContains(page, "data-invoice-lookup-url=")
+        self.assertNotContains(page, "More Details")
+        self.assertNotContains(page, "Booking Branch")
+        for hidden_label in ("Charged Weight","Value of Goods","Billing Type","Booked From","Packing"):
+            self.assertNotContains(page, hidden_label)
+        self.assertFalse(LorryReceiptForm().fields["lr_number"].disabled)
+
+        data = self._lr_post_data(
+            "G1125440",
+            company_invoice_no="AHJP/PKD/2627/121",
+            book_date="2026-11-16",
+            articles="4",
+            actual_weight="82",
+            charged_weight="85",
+            invoice_value="28980",
+            billing_type="article",
+            packing="Bale - Garments",
+            lorry_freight="981",
+            hamali_dd="5",
+            invoice_total="981",
+            from_location="Saroli - ST",
+            paid="N",
+            credit="Y",
+        )
+        response = self.client.post(reverse("lr_entry"), data)
+
+        item = Consignment.objects.get(awb_number="G1125440")
+        self.assertRedirects(response, reverse("lr_status"))
+        self.assertEqual(item.company_invoice_no, "AHJP/PKD/2627/121")
+        self.assertEqual(item.actual_weight, Decimal("82"))
+        self.assertEqual(item.invoice_value, Decimal("28980"))
+        self.assertEqual(item.hamali_dd, Decimal("5"))
+        self.assertTrue(item.credit)
+        self.assertFalse(item.paid)
+        self.assertEqual(item.bill_amount, Decimal("981.00"))
+        self.assertContains(
+            self.client.get(reverse("lr_edit", args=[item.pk])),
+            'data-imported-bill-amount="981.00"',
+        )
+
+        paid_invoice = ImportedInvoice.objects.create(
+            batch=batch,
+            row_number=4,
+            lr_number="G1125442",
+            to_pay=Decimal("0"),
+            paid_amount=Decimal("250"),
+            invoice_total=Decimal("250"),
+            consignor=self.consignor,
+            consignee=self.consignee,
+            destination=self.destination,
+        )
+        paid_lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number": paid_invoice.lr_number})
+        self.assertEqual(paid_lookup.json()["paid"], "Y")
+        self.assertEqual(paid_lookup.json()["credit"], "N")
+        self.assertEqual(paid_lookup.json()["bill_amount"], "0.00")
+        self.assertEqual(paid_lookup.json()["payment_status"], "Already Paid")
+        self.client.post(reverse("lr_entry"), self._lr_post_data(
+            paid_invoice.lr_number,
+            paid="Y",
+            credit="N",
+            lorry_freight="250",
+        ))
+        paid_lr = Consignment.objects.get(awb_number=paid_invoice.lr_number)
+        self.assertTrue(paid_lr.paid)
+        self.assertFalse(paid_lr.credit)
+        self.assertEqual(paid_lr.bill_amount, Decimal("0.00"))
+
+        partial_invoice = ImportedInvoice.objects.create(
+            batch=batch,
+            row_number=5,
+            lr_number="G1125443",
+            to_pay=Decimal("50"),
+            paid_amount=Decimal("50"),
+            invoice_total=Decimal("100"),
+            consignor=self.consignor,
+            consignee=self.consignee,
+            destination=self.destination,
+        )
+        partial_lookup = self.client.get(reverse("lr_invoice_lookup"), {"lr_number": partial_invoice.lr_number})
+        self.assertEqual(partial_lookup.json()["paid"], "N")
+        self.assertEqual(partial_lookup.json()["credit"], "Y")
+        self.assertEqual(partial_lookup.json()["bill_amount"], "50.00")
 
     def test_gr_lookup_returns_lr_totals(self):
         page = self.client.get(reverse("lr_entry"))
@@ -264,6 +608,7 @@ class LorryReceiptTests(TestCase):
         status_form=LorryReceiptStatusForm(instance=lr)
         self.assertIn("bill_no",status_form.fields)
         self.assertIn("hamali_dd",status_form.fields)
+        self.assertEqual(status_form.fields["contents"].widget.input_type,"text")
         self.assertNotIn("packing",status_form.fields)
         self.assertTrue(edit_page.context["form"].fields["bill_date"].disabled)
         for label in (
@@ -342,7 +687,7 @@ class LorryReceiptTests(TestCase):
         self.assertContains(response, "This LR number already exists.")
         self.assertEqual(Consignment.objects.count(), 1)
 
-    def test_missing_destination_opens_additional_information_with_error(self):
+    def test_missing_destination_error_appears_without_extra_fields(self):
         page = self.client.get(reverse("lr_entry"))
         data = self._lr_post_data(
             page.context["lr_number"],
@@ -353,7 +698,7 @@ class LorryReceiptTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Select a destination.")
-        self.assertContains(response, '<details class="lr-additional" open>')
+        self.assertNotContains(response, "More Details")
 
     def test_lr_autocomplete_searches_master_records(self):
         lookups = (

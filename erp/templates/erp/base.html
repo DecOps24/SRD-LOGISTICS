@@ -34,14 +34,16 @@
       <a class="{% if request.resolver_match.url_name == 'destinations' %}active{% endif %}" href="{% url 'destinations' %}"><span class="sidebar-icon">⌖</span>Destinations</a>
       <a class="{% if request.resolver_match.url_name == 'branches' or request.resolver_match.url_name == 'branch_add' %}active{% endif %}" href="{% url 'branches' %}"><span class="sidebar-icon">⌂</span>Branch Master</a>
       <a class="{% if request.resolver_match.url_name == 'rates' or request.resolver_match.url_name == 'rate_add' %}active{% endif %}" href="{% url 'rates' %}"><span class="sidebar-icon">₹</span>Rate Master</a>
+      <a class="{% if request.resolver_match.url_name == 'import_consignments' %}active{% endif %}" href="{% url 'import_consignments' %}"><span class="sidebar-icon">⇧</span>Import Invoices</a>
       <a class="{% if request.resolver_match.url_name == 'lr_entry' %}active{% endif %}" href="{% url 'lr_entry' %}"><span class="sidebar-icon">＋</span>LR Entry</a>
       <a class="{% if request.resolver_match.url_name == 'lr_status' or request.resolver_match.url_name == 'consignments' or request.resolver_match.url_name == 'consignment_add' %}active{% endif %}" href="{% url 'lr_status' %}"><span class="sidebar-icon">⇄</span>LR Status</a>
-      <a href="{% url 'import_consignments' %}"><span class="sidebar-icon">⇧</span>Import Invoices</a>
       <a class="{% if request.resolver_match.url_name == 'bills' %}active{% endif %}" href="{% url 'bills' %}"><span class="sidebar-icon">▤</span>Bills</a>
       <a class="{% if request.resolver_match.url_name == 'billing' %}active{% endif %}" href="{% url 'billing' %}"><span class="sidebar-icon">◷</span>Billing Dates</a>
       <a class="{% if request.resolver_match.url_name == 'cashbook' %}active{% endif %}" href="{% url 'cashbook' %}"><span class="sidebar-icon">▧</span>Cash Book</a>
       <a class="{% if request.resolver_match.url_name == 'tds_list' %}active{% endif %}" href="{% url 'tds_list' %}"><span class="sidebar-icon">▨</span>TDS Entries</a>
       <a class="{% if request.resolver_match.url_name == 'reports' %}active{% endif %}" href="{% url 'reports' %}"><span class="sidebar-icon">◫</span>Reports</a>
+      <a class="{% if request.resolver_match.url_name == 'user_management' %}active{% endif %}" href="{% url 'user_management' %}"><span class="sidebar-icon">♙</span>User Management</a>
+      <a class="{% if request.resolver_match.url_name == 'user_reports' %}active{% endif %}" href="{% url 'user_reports' %}"><span class="sidebar-icon">▤</span>User Reports</a>
     </nav>
     <div class="sidebar-divider"></div>
     <nav class="sidebar-nav" aria-label="System navigation"><a href="/admin/"><span class="sidebar-icon">⚙</span>Administration</a></nav>
@@ -50,6 +52,7 @@
       <a class="{% if request.resolver_match.url_name == 'employee_dashboard' %}active{% endif %}" href="{% url 'employee_dashboard' %}"><span class="sidebar-icon">▦</span>My Dashboard</a>
       <a class="{% if request.resolver_match.url_name == 'goods_receipts' %}active{% endif %}" href="{% url 'goods_receipts' %}"><span class="sidebar-icon">▣</span>GR Register</a>
       <a class="{% if request.resolver_match.url_name == 'goods_receipt_add' %}active{% endif %}" href="{% url 'goods_receipt_add' %}"><span class="sidebar-icon">＋</span>GR Entry</a>
+      <a class="{% if request.resolver_match.url_name == 'import_consignments' %}active{% endif %}" href="{% url 'import_consignments' %}"><span class="sidebar-icon">⇧</span>Import Invoices</a>
       <a class="{% if request.resolver_match.url_name == 'lr_entry' %}active{% endif %}" href="{% url 'lr_entry' %}"><span class="sidebar-icon">＋</span>LR Entry</a>
       <a class="{% if request.resolver_match.url_name == 'lr_status' or request.resolver_match.url_name == 'consignments' or request.resolver_match.url_name == 'consignment_add' %}active{% endif %}" href="{% url 'lr_status' %}"><span class="sidebar-icon">⇄</span>LR Status</a>
       <a class="{% if request.resolver_match.url_name == 'bills' %}active{% endif %}" href="{% url 'bills' %}"><span class="sidebar-icon">▤</span>My Bills</a>

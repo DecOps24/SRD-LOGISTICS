@@ -1,0 +1,44 @@
+{% extends "erp/base.html" %}{% block title %}User Management | SRD Logistics{% endblock %}{% block content %}
+<div class="page-heading"><div class="page-eyebrow">Admin workspace</div><h2 class="mb-1">User Management</h2><p class="text-secondary mb-0">Create employee sign-in accounts and review account access.</p></div>
+<div class="row g-3 mt-1">
+  <div class="col-lg-5">
+    <div class="panel form-panel">
+      <h5 class="mb-3">Create employee account</h5>
+      <form method="post">{% csrf_token %}
+        {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+        {% for field in form %}
+        <div class="mb-3">
+          <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.help_text %}<div class="form-text">{{ field.help_text|safe }}</div>{% endif %}
+          {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+        </div>
+        {% endfor %}
+        <button class="btn btn-primary" type="submit">Create User</button>
+      </form>
+      <p class="small text-secondary mt-3 mb-0">New accounts are employees, not administrators. Passwords are stored securely and are never shown in the user list.</p>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="panel">
+      <h5 class="mb-3">Accounts</h5>
+      <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Username</th><th>Role</th><th>Access</th><th>Last login</th></tr></thead>
+        <tbody>
+          {% for account in users %}
+          <tr>
+            <td><strong>{{ account.username }}</strong></td>
+            <td>{% if account.is_superuser %}Superuser{% elif account.is_staff %}Admin{% else %}Employee{% endif %}</td>
+            <td>{% if account.is_active %}<span class="badge text-bg-success">Active</span>{% else %}<span class="badge text-bg-secondary">Inactive</span>{% endif %}</td>
+            <td>{% if account.last_login %}{{ account.last_login|date:"d M Y, H:i" }}{% else %}<span class="text-secondary">Never</span>{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="text-secondary">No accounts found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+      <a class="btn btn-outline-primary mt-3" href="{% url 'user_reports' %}">View User Reports</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
