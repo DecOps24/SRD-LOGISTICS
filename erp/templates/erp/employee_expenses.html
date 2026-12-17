@@ -1,0 +1,62 @@
+{% extends "erp/base.html" %}
+{% block title %}Daily Expenses | SRD Logistics{% endblock %}
+{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div>
+    <div class="page-eyebrow">Employee workspace</div>
+    <h2 class="mb-1">Daily Expenses</h2>
+    <p class="text-secondary mb-0">Company cash payments</p>
+  </div>
+</div>
+
+<div class="row g-3 mt-1">
+  <div class="col-xl-5">
+    <section class="panel employee-expense-form-panel">
+      <div class="section-heading">
+        <h5 class="mb-0">Record payment</h5>
+        <span class="cash-flow-tag cash-flow-payment">Cash paid</span>
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+        <div class="row g-3">
+          {% for field in form %}
+          <div class="{% if field.name == 'particulars' %}col-12{% else %}col-md-6{% endif %}">
+            <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+        <button class="btn btn-primary w-100 mt-4" type="submit">Save expense</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="col-xl-7">
+    <section class="panel employee-expense-history-panel h-100">
+      <div class="section-heading">
+        <h5 class="mb-0">My recent expenses</h5>
+        <span class="badge text-bg-light">{{ items|length }}</span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead><tr><th>Date / voucher</th><th>Expense</th><th>Reference</th><th class="text-end">Amount</th></tr></thead>
+          <tbody>
+            {% for item in items %}
+            <tr>
+              <td><strong>{{ item.entry_date|date:"d M Y" }}</strong><div class="small text-secondary">{{ item.voucher_no }}</div></td>
+              <td><strong>{{ item.classification }}</strong><div>{{ item.particulars }}</div></td>
+              <td>{{ item.reference|default:"—" }}</td>
+              <td class="text-end cashbook-negative fw-bold">₹{{ item.amount|floatformat:2 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-secondary py-5">No expenses recorded</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,5 +1,6 @@
 from decimal import Decimal, ROUND_HALF_UP
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
@@ -256,6 +257,36 @@ class CashBookEntry(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.voucher_no
 
+class CashBookDay(models.Model):
+    cash_date = models.DateField(unique=True)
+    opening_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes_500 = models.PositiveIntegerField(default=0)
+    notes_200 = models.PositiveIntegerField(default=0)
+    notes_100 = models.PositiveIntegerField(default=0)
+    notes_50 = models.PositiveIntegerField(default=0)
+    notes_20 = models.PositiveIntegerField(default=0)
+    notes_10 = models.PositiveIntegerField(default=0)
+    notes_5 = models.PositiveIntegerField(default=0)
+    notes_2 = models.PositiveIntegerField(default=0)
+    notes_1 = models.PositiveIntegerField(default=0)
+    counted_at = models.DateTimeField(null=True, blank=True)
+    counted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+
+    @property
+    def cash_counted(self):
+        return sum(
+            denomination * getattr(self, f"notes_{denomination}")
+            for denomination in (500, 200, 100, 50, 20, 10, 5, 2, 1)
+        )
+
+    def __str__(self):
+        return f"Cash count - {self.cash_date}"
+
 class TDSEntry(models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
     transaction_date = models.DateField(default=timezone.localdate)
@@ -275,6 +306,10 @@ class Account(models.Model):
     ASSET="asset"; LIABILITY="liability"; INCOME="income"; EXPENSE="expense"; EQUITY="equity"
     TYPES=[(ASSET,"Asset"),(LIABILITY,"Liability"),(INCOME,"Income"),(EXPENSE,"Expense"),(EQUITY,"Equity")]
     code=models.CharField(max_length=20,unique=True); name=models.CharField(max_length=120); account_type=models.CharField(max_length=15,choices=TYPES); is_active=models.BooleanField(default=True)
+    def clean(self):
+        super().clean()
+        if self.code.strip().upper().startswith("SYS-"):
+            raise ValidationError({"code":"Codes beginning with SYS- are reserved for system accounts."})
     def __str__(self): return f"{self.code} - {self.name}"
 
 class JournalEntry(models.Model):

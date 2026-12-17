@@ -1,7 +1,38 @@
 {% extends "erp/base.html" %}{% block title %}Import Invoices | SRD Logistics{% endblock %}{% block content %}
-<div class="page-heading d-flex justify-content-between align-items-end"><div><div class="page-eyebrow">Daily invoice staging</div><h2 class="mb-1">Import Invoices</h2><p class="text-secondary mb-0">Upload the booking invoice report before creating its LRs.</p></div><a class="btn btn-primary" href="{% url 'lr_entry' %}">Continue to LR Entry</a></div>
-<div class="alert alert-info mt-3">Each upload is saved as a dated batch and does not create LRs. In LR Entry, type an LR number to load its latest uploaded invoice details. Earlier uploads remain in the history.</div>
-<div class="panel form-panel"><form method="post" enctype="multipart/form-data">{% csrf_token %}<label class="form-label">Select file</label><input class="form-control" type="file" name="file" accept=".csv,.xlsx" required><button class="btn btn-primary mt-3">Upload Invoice Data</button></form></div>
-<div class="panel mt-3"><h5>Supported columns</h5><p><code>LR No, SubStation, E-Way Bill Status, E-Way Bill No, Article No, Main Invoice, Booking Date, Booked From, Consignee, Consignor, Destination, Description, To Pay, Paid, F O V, Less Amt, Act Wgt, Chg Wgt, Value of Goods, DD Amt, Consignee GST, Consignor GST, Area, Note</code></p><p class="small text-secondary mb-0">The importer detects title rows and stores the full report data. Destination, party names and other missing master details remain in the imported record; select any unresolved master fields in LR Entry.</p></div>
-<div class="panel mt-3"><h5 class="mb-3">Recent daily uploads</h5><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Uploaded</th><th>File</th><th>Invoice rows</th><th>Uploaded by</th></tr></thead><tbody>{% for batch in batches %}<tr><td>{{ batch.uploaded_at|date:"d M Y, H:i" }}</td><td>{{ batch.file_name }}</td><td>{{ batch.invoice_count }}</td><td>{% if batch.uploaded_by %}{{ batch.uploaded_by.username }}{% else %}—{% endif %}</td></tr>{% empty %}<tr><td colspan="4" class="text-secondary">No invoice uploads yet.</td></tr>{% endfor %}</tbody></table></div></div>
+<div class="page-heading d-flex justify-content-between align-items-center">
+  <h2 class="mb-0">Import Invoices</h2>
+  <a class="btn btn-primary" href="{% url 'lr_entry' %}">Continue to LR Entry</a>
+</div>
+
+<section class="panel invoice-upload-panel mt-3">
+  <form method="post" enctype="multipart/form-data" class="invoice-upload-form">
+    {% csrf_token %}
+    <div>
+      <label class="form-label fw-semibold" for="invoice-upload-file">Invoice file</label>
+      <input id="invoice-upload-file" class="form-control" type="file" name="file" accept=".csv,.xlsx" required>
+    </div>
+    <button class="btn btn-primary" type="submit">Upload Invoices</button>
+  </form>
+</section>
+
+<details class="panel import-history-panel mt-3">
+  <summary>Recent uploads</summary>
+  <div class="table-responsive mt-3">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Uploaded</th><th>File</th><th>Rows</th><th>Uploaded by</th></tr></thead>
+      <tbody>
+        {% for batch in batches %}
+        <tr>
+          <td>{{ batch.uploaded_at|date:"d M Y, H:i" }}</td>
+          <td>{{ batch.file_name }}</td>
+          <td>{{ batch.invoice_count }}</td>
+          <td>{% if batch.uploaded_by %}{{ batch.uploaded_by.username }}{% else %}—{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-secondary">No uploads yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
 {% endblock %}

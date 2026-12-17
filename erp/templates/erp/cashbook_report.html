@@ -1,0 +1,116 @@
+{% extends "erp/base.html" %}
+{% block title %}Daily Cash Book Report | SRD Logistics{% endblock %}
+{% block content %}
+<div class="cashbook-heading">
+  <div>
+    <div class="page-eyebrow">{{ selected_date|date:"l, d F Y" }}</div>
+    <h2 class="mb-0">Daily Cash Book Report</h2>
+  </div>
+</div>
+
+<div class="cashbook-toolbar cashbook-report-toolbar">
+  <form method="get" class="cashbook-date-filter">
+    <div class="cashbook-date-field">
+      <label class="form-label" for="cashbook-report-date">Report date</label>
+      <input id="cashbook-report-date" class="form-control" type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+    </div>
+    <button class="btn btn-outline-primary" type="submit">View report</button>
+  </form>
+  <div class="cashbook-actions">
+    <a class="btn btn-outline-primary" href="{% url 'cashbook' %}?date={{ selected_date|date:'Y-m-d' }}">← Cash Book</a>
+    <a class="btn btn-primary" href="{% url 'cashbook_report_pdf' %}?date={{ selected_date|date:'Y-m-d' }}">Download PDF</a>
+  </div>
+</div>
+
+<section class="card cashbook-report-summary mb-3">
+  <div class="card-header cashbook-report-summary-heading">
+    <h5 class="mb-0">Daily Summary</h5>
+    <span>{{ selected_date|date:"d M Y" }}</span>
+  </div>
+  <div class="card-body">
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3 cashbook-report-kpis">
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi cashbook-kpi-opening">
+          <div class="card-body"><span class="cashbook-report-kpi-icon" aria-hidden="true">◷</span><div class="cashbook-report-kpi-content"><span>Opening cash</span><strong>₹{{ opening_balance|floatformat:2 }}</strong></div></div>
+        </article>
+      </div>
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi cashbook-kpi-receipts">
+          <div class="card-body"><span class="cashbook-report-kpi-icon" aria-hidden="true">↙</span><div class="cashbook-report-kpi-content"><span>Cash received</span><strong class="text-success">₹{{ receipts|floatformat:2 }}</strong></div></div>
+        </article>
+      </div>
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi cashbook-kpi-expenses">
+          <div class="card-body"><span class="cashbook-report-kpi-icon" aria-hidden="true">↗</span><div class="cashbook-report-kpi-content"><span>Expenses / paid</span><strong class="text-danger">₹{{ payments|floatformat:2 }}</strong></div></div>
+        </article>
+      </div>
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi cashbook-kpi-expected">
+          <div class="card-body"><span class="cashbook-report-kpi-icon" aria-hidden="true">∑</span><div class="cashbook-report-kpi-content"><span>Expected balance</span><strong>₹{{ expected_balance|floatformat:2 }}</strong></div></div>
+        </article>
+      </div>
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi cashbook-kpi-inhand">
+          <div class="card-body">
+            <span class="cashbook-report-kpi-icon" aria-hidden="true">▣</span>
+            <div class="cashbook-report-kpi-content">
+              <span>Cash in hand</span>
+              <strong>{% if has_cash_count %}₹{{ counted_cash|floatformat:2 }}{% else %}—{% endif %}</strong>
+              {% if not has_cash_count %}<span class="cashbook-report-kpi-status">Count pending</span>{% endif %}
+            </div>
+          </div>
+        </article>
+      </div>
+      <div class="col">
+        <article class="card h-100 cashbook-report-kpi {% if not has_cash_count %}cashbook-kpi-pending{% elif has_cash_variance %}cashbook-kpi-variance{% else %}cashbook-kpi-balanced{% endif %}">
+          <div class="card-body"><span class="cashbook-report-kpi-icon" aria-hidden="true">±</span><div class="cashbook-report-kpi-content"><span>Count difference</span><strong>{% if has_cash_count %}₹{{ cash_variance|floatformat:2 }}{% else %}—{% endif %}</strong></div></div>
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="row g-3">
+  <div class="col-lg-4">
+    <section class="panel h-100">
+      <div class="section-heading"><h5>Cash Denominations</h5></div>
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead><tr><th>Denomination</th><th class="text-end">Count</th><th class="text-end">Value</th></tr></thead>
+          <tbody>
+            {% for row in denomination_rows %}
+            <tr><td>₹{{ row.value }} <span class="small text-secondary">{{ row.unit }}</span></td><td class="text-end">{{ row.count }}</td><td class="text-end">₹{{ row.total|floatformat:2 }}</td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot><tr><th colspan="2">Counted total</th><th class="text-end">₹{{ day.cash_counted|floatformat:2 }}</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  </div>
+  <div class="col-lg-8">
+    <section class="panel h-100">
+      <div class="section-heading"><h5>Transactions</h5></div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle cashbook-entry-table">
+          <thead><tr><th>Voucher</th><th>Type</th><th>Category / narration</th><th>Entered by</th><th class="text-end">Received</th><th class="text-end">Paid</th><th class="text-end">Balance</th></tr></thead>
+          <tbody>
+            {% for item in items %}
+            <tr>
+              <td>{{ item.voucher_no }}</td>
+              <td><span class="cash-flow-tag {% if item.entry_type == 'receipt' %}cash-flow-receipt{% else %}cash-flow-payment{% endif %}">{{ item.get_entry_type_display }}</span></td>
+              <td><strong>{{ item.classification }}</strong><div>{{ item.particulars }}</div>{% if item.reference %}<div class="small text-secondary">Ref: {{ item.reference }}</div>{% endif %}</td>
+              <td>{{ item.created_by.username|default:"—" }}</td>
+              <td class="text-end cashbook-positive">{% if item.entry_type == 'receipt' %}₹{{ item.amount|floatformat:2 }}{% else %}—{% endif %}</td>
+              <td class="text-end cashbook-negative">{% if item.entry_type == 'payment' %}₹{{ item.amount|floatformat:2 }}{% else %}—{% endif %}</td>
+              <td class="text-end fw-bold">₹{{ item.running_balance|floatformat:2 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="7" class="text-center text-secondary py-5">No entries for this day</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

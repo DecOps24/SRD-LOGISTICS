@@ -1,0 +1,81 @@
+{% extends "erp/base.html" %}{% block title %}Journal Entry | Accounts{% endblock %}{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div><div class="page-eyebrow">Accounts</div><h2 class="mb-1">New Journal Entry</h2><p class="text-secondary mb-0">Debits and credits must balance before posting.</p></div>
+  <a class="btn btn-outline-primary" href="{% url 'accounts' %}">← Accounts</a>
+</div>
+<form method="post" class="panel journal-form-panel mt-3">
+  {% csrf_token %}
+  {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  <div class="row g-3 mb-4">
+    {% for field in form %}
+    <div class="col-md-4">
+      <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% for error in field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h3 class="h5 mb-0">Journal Lines</h3>
+    <button class="btn btn-outline-primary btn-sm" type="button" id="add-journal-line">＋ Add line</button>
+  </div>
+  {% for error in line_formset.non_form_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  {{ line_formset.management_form }}
+  <div id="journal-lines">
+    {% for line in line_formset %}
+    <div class="journal-line row g-2 align-items-end mb-2">
+      <div class="col-lg-6">
+        <label class="form-label" for="{{ line.account.id_for_label }}">Account</label>
+        {{ line.account }}{% for error in line.account.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="col-lg-2 col-6">
+        <label class="form-label" for="{{ line.debit.id_for_label }}">Debit</label>
+        {{ line.debit }}{% for error in line.debit.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="col-lg-2 col-6">
+        <label class="form-label" for="{{ line.credit.id_for_label }}">Credit</label>
+        {{ line.credit }}{% for error in line.credit.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="col-12">{{ line.non_field_errors }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <template id="journal-line-template">
+    <div class="journal-line row g-2 align-items-end mb-2">
+      <div class="col-lg-6">
+        <label class="form-label" for="{{ line_formset.empty_form.account.id_for_label }}">Account</label>
+        {{ line_formset.empty_form.account }}
+      </div>
+      <div class="col-lg-2 col-6">
+        <label class="form-label" for="{{ line_formset.empty_form.debit.id_for_label }}">Debit</label>
+        {{ line_formset.empty_form.debit }}
+      </div>
+      <div class="col-lg-2 col-6">
+        <label class="form-label" for="{{ line_formset.empty_form.credit.id_for_label }}">Credit</label>
+        {{ line_formset.empty_form.credit }}
+      </div>
+    </div>
+  </template>
+  <div class="d-flex gap-2 mt-4">
+    <button type="submit" class="btn btn-primary">Post Journal</button>
+    <a class="btn btn-light" href="{% url 'accounts' %}">Cancel</a>
+  </div>
+</form>
+<script>
+(() => {
+  const addButton = document.getElementById("add-journal-line");
+  const template = document.getElementById("journal-line-template");
+  const container = document.getElementById("journal-lines");
+  const totalForms = document.getElementById("id_lines-TOTAL_FORMS");
+  if (!addButton || !template || !container || !totalForms) return;
+  addButton.addEventListener("click", () => {
+    const index = Number.parseInt(totalForms.value, 10);
+    if (index >= 20) return;
+    container.insertAdjacentHTML("beforeend", template.innerHTML.replace(/__prefix__/g, String(index)));
+    totalForms.value = String(index + 1);
+    if (index + 1 >= 20) addButton.disabled = true;
+  });
+})();
+</script>
+{% endblock %}

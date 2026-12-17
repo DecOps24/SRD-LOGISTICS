@@ -4,7 +4,7 @@ from django.contrib.auth.forms import UserCreationForm
 from decimal import Decimal
 from django.utils import timezone
 import re
-from .models import Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, CashBookEntry, TDSEntry, SalesInvoice
+from .models import Account, Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice, JournalEntry
 class StyledModelForm(forms.ModelForm):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
@@ -406,10 +406,92 @@ class LorryReceiptStatusForm(StyledModelForm):
         return cleaned_data
 
 class CashBookForm(StyledModelForm):
+    amount=forms.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        widget=forms.NumberInput(attrs={"class":"form-control","min":"0.01","step":"0.01"}),
+    )
+
     class Meta:
         model=CashBookEntry
-        fields=["voucher_no","entry_date","entry_type","classification","particulars","amount","reference"]
+        fields=["entry_date","entry_type","classification","particulars","amount","reference"]
+        labels={
+            "entry_date":"Transaction date",
+            "entry_type":"Cash flow",
+            "classification":"Category",
+            "particulars":"Narration",
+            "amount":"Amount (₹)",
+            "reference":"Bill / reference number",
+        }
         widgets={"entry_date":forms.DateInput(attrs={"type":"date"})}
+
+class EmployeeCashExpenseForm(StyledModelForm):
+    amount=forms.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        widget=forms.NumberInput(attrs={"class":"form-control","min":"0.01","step":"0.01"}),
+    )
+
+    class Meta:
+        model=CashBookEntry
+        fields=["entry_date","classification","particulars","amount","reference"]
+        labels={
+            "entry_date":"Expense date",
+            "classification":"Expense type",
+            "particulars":"Description / narration",
+            "amount":"Amount paid (₹)",
+            "reference":"Receipt / reference (optional)",
+        }
+        widgets={"entry_date":forms.DateInput(attrs={"type":"date"})}
+
+    def clean_entry_date(self):
+        entry_date=self.cleaned_data["entry_date"]
+        if entry_date>timezone.localdate():
+            raise forms.ValidationError("Expense date cannot be in the future.")
+        return entry_date
+
+class CashBookDayForm(StyledModelForm):
+    opening_balance=forms.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        widget=forms.NumberInput(attrs={"class":"form-control","min":"0","step":"0.01"}),
+        label="Opening cash (₹)",
+    )
+
+    class Meta:
+        model=CashBookDay
+        fields=[
+            "opening_balance",
+            "notes_500","notes_200","notes_100","notes_50","notes_20",
+            "notes_10","notes_5","notes_2","notes_1",
+        ]
+        labels={
+            "notes_500":"₹500 notes",
+            "notes_200":"₹200 notes",
+            "notes_100":"₹100 notes",
+            "notes_50":"₹50 notes",
+            "notes_20":"₹20 notes",
+            "notes_10":"₹10 notes",
+            "notes_5":"₹5 coins/notes",
+            "notes_2":"₹2 coins",
+            "notes_1":"₹1 coins",
+        }
+
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        for field_name in self.Meta.fields:
+            if field_name.startswith("notes_"):
+                denomination=field_name.split("_",1)[1]
+                self.fields[field_name].widget.attrs.update({
+                    "class":"form-control cash-note-count",
+                    "min":"0",
+                    "step":"1",
+                    "data-denomination":denomination,
+                })
+
 class TDSForm(StyledModelForm):
     class Meta:
         model=TDSEntry
@@ -437,6 +519,17 @@ class InvoiceEntryForm(StyledModelForm):
         schedule=cleaned_data.get("schedule")
         if customer and schedule and schedule.customer_id != customer.id:
             self.add_error("schedule","Choose a billing schedule for the selected customer.")
+        expected_types={
+            "SYS-AR":Account.ASSET,
+            "SYS-SALES":Account.INCOME,
+            "SYS-TAX":Account.LIABILITY,
+        }
+        for account in Account.objects.filter(code__in=expected_types):
+            if account.account_type != expected_types[account.code]:
+                self.add_error(
+                    None,
+                    f"Reserved system account {account.code} has an incorrect type. Fix it before entering bills.",
+                )
         return cleaned_data
 
 class InvoiceLineForm(forms.Form):
@@ -444,6 +537,77 @@ class InvoiceLineForm(forms.Form):
     consignment=forms.ModelChoiceField(queryset=Consignment.objects.all(),required=False,widget=forms.Select(attrs={"class":"form-select"}))
     quantity=forms.DecimalField(max_digits=12,decimal_places=3,min_value=Decimal("0.001"),initial=1,widget=forms.NumberInput(attrs={"class":"form-control invoice-quantity","step":"0.001"}))
     rate=forms.DecimalField(max_digits=12,decimal_places=2,min_value=Decimal("0"),widget=forms.NumberInput(attrs={"class":"form-control invoice-rate","step":"0.01"}))
+
+class AccountForm(StyledModelForm):
+    class Meta:
+        model=Account
+        fields=["code","name","account_type","is_active"]
+
+    def clean_code(self):
+        code=self.cleaned_data["code"].strip().upper()
+        if code.startswith("SYS-"):
+            raise forms.ValidationError("Codes beginning with SYS- are reserved for system accounts.")
+        return code
+
+class JournalEntryForm(StyledModelForm):
+    class Meta:
+        model=JournalEntry
+        fields=["entry_no","entry_date","narration"]
+        widgets={"entry_date":forms.DateInput(attrs={"type":"date"})}
+
+class JournalLineForm(forms.Form):
+    account=forms.ModelChoiceField(
+        queryset=Account.objects.filter(is_active=True),
+        required=False,
+        empty_label="Select account",
+        widget=forms.Select(attrs={"class":"form-select"}),
+    )
+    debit=forms.DecimalField(
+        required=False,min_value=Decimal("0"),initial=Decimal("0.00"),
+        widget=forms.NumberInput(attrs={"class":"form-control","min":"0","step":"0.01"}),
+    )
+    credit=forms.DecimalField(
+        required=False,min_value=Decimal("0"),initial=Decimal("0.00"),
+        widget=forms.NumberInput(attrs={"class":"form-control","min":"0","step":"0.01"}),
+    )
+
+class BaseJournalLineFormSet(forms.BaseFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        debit_total=Decimal("0.00")
+        credit_total=Decimal("0.00")
+        line_count=0
+        for form in self.forms:
+            data=form.cleaned_data
+            account=data.get("account")
+            debit=data.get("debit") or Decimal("0.00")
+            credit=data.get("credit") or Decimal("0.00")
+            if account is None and debit == 0 and credit == 0:
+                continue
+            if account is None:
+                form.add_error("account","Select an account for this amount.")
+                continue
+            if debit > 0 and credit > 0:
+                form.add_error(None,"Enter either a debit or a credit on each line, not both.")
+                continue
+            if debit == 0 and credit == 0:
+                form.add_error(None,"Enter a debit or credit amount for each selected account.")
+                continue
+            debit_total+=debit
+            credit_total+=credit
+            line_count+=1
+        if any(self.errors):
+            return
+        if line_count < 2:
+            raise forms.ValidationError("Add at least two journal lines.")
+        if debit_total != credit_total:
+            raise forms.ValidationError("Journal debits and credits must balance.")
+
+JournalLineFormSet=forms.formset_factory(
+    JournalLineForm,formset=BaseJournalLineFormSet,extra=2,max_num=20,validate_max=True,
+)
 
 class BaseInvoiceLineFormSet(forms.BaseFormSet):
     def clean(self):

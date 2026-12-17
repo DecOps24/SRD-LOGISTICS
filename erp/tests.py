@@ -4,15 +4,17 @@ from io import BytesIO
 from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models import Sum
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from openpyxl import Workbook
 
-from .forms import CashBookForm, EmployeeConsignmentForm, GoodsReceiptForm, LorryReceiptForm, LorryReceiptStatusForm, RateMasterForm, TDSForm
-from .models import BillingSchedule, Branch, CashBookEntry, Consignment, Customer, Destination, GoodsReceipt, ImportedInvoice, InvoiceImportBatch, InvoiceLine, SalesInvoice
+from .forms import CashBookDayForm, CashBookForm, EmployeeConsignmentForm, GoodsReceiptForm, InvoiceEntryForm, LorryReceiptForm, LorryReceiptStatusForm, RateMasterForm, TDSForm
+from .models import Account, BillingSchedule, Branch, CashBookDay, CashBookEntry, Consignment, Customer, Destination, GoodsReceipt, ImportedInvoice, InvoiceImportBatch, InvoiceLine, JournalEntry, JournalLine, SalesInvoice
 
 
 class ActiveFieldAndDateWidgetTests(TestCase):
@@ -58,6 +60,7 @@ class EmployeePortalTests(TestCase):
         self.assertContains(employee_dashboard, "GR Entry")
         self.assertContains(employee_dashboard, "LR Entry")
         self.assertContains(employee_dashboard, "LR Status")
+        self.assertContains(employee_dashboard, "Daily Expense")
         self.assertEqual(self.client.get(reverse("consignments")).status_code, 200)
         self.assertEqual(self.client.get(reverse("customers")).status_code, 200)
         self.assertEqual(self.client.get(reverse("destinations")).status_code, 200)
@@ -72,7 +75,14 @@ class EmployeePortalTests(TestCase):
         self.assertEqual(self.client.get(reverse("billing")).status_code, 403)
         self.assertEqual(self.client.get(reverse("rates")).status_code, 403)
         self.assertEqual(self.client.get(reverse("cashbook")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("cashbook_add")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("cashbook_report")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("cashbook_report_pdf")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("employee_expenses")).status_code, 200)
         self.assertEqual(self.client.get(reverse("reports")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("accounts")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("account_add")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("journal_add")).status_code, 403)
 
 
 class StaffUserManagementTests(TestCase):
@@ -142,6 +152,371 @@ class StaffUserManagementTests(TestCase):
         self.assertEqual(self.client.get(reverse("user_management")).status_code, 403)
         self.assertEqual(self.client.post(reverse("user_management"), {}).status_code, 403)
         self.assertEqual(self.client.get(reverse("user_reports")).status_code, 403)
+
+
+class AccountsDashboardTests(TestCase):
+    def setUp(self):
+        self.admin=get_user_model().objects.create_user(
+            username="accounts-admin",password="pass",is_staff=True,
+        )
+        self.client.force_login(self.admin)
+        self.customer=Customer.objects.create(code="ACC-C-01",name="Accounts Customer")
+
+    def test_dashboard_summarizes_invoice_cash_and_posted_ledger_by_period(self):
+        today=timezone.localdate()
+        receivable=Account.objects.create(code="1100",name="Receivables",account_type=Account.ASSET)
+        sales=Account.objects.create(code="4000",name="Sales",account_type=Account.INCOME)
+        rent=Account.objects.create(code="6100",name="Rent",account_type=Account.EXPENSE)
+        bank=Account.objects.create(code="1000",name="Bank",account_type=Account.ASSET)
+        SalesInvoice.objects.create(
+            invoice_no="ACC-INV-01",
+            customer=self.customer,
+            invoice_date=today,
+            subtotal=Decimal("100"),
+            tax_amount=Decimal("20"),
+            total=Decimal("120"),
+            status="posted",
+        )
+        CashBookEntry.objects.create(
+            voucher_no="ACC-CB-R-01",
+            entry_date=today,
+            entry_type=CashBookEntry.RECEIPT,
+            classification="Customer receipt",
+            particulars="Invoice collection",
+            amount=Decimal("80"),
+            created_by=self.admin,
+        )
+        CashBookEntry.objects.create(
+            voucher_no="ACC-CB-P-01",
+            entry_date=today,
+            entry_type=CashBookEntry.PAYMENT,
+            classification="Supplier payment",
+            particulars="Office rent",
+            amount=Decimal("30"),
+            created_by=self.admin,
+        )
+        auto_invoice_journal=JournalEntry.objects.create(
+            entry_no="AUTO-SI-LEGACY-01",entry_date=today,narration="Invoice posting",posted=True,
+        )
+        JournalLine.objects.create(journal=auto_invoice_journal,account=receivable,debit=Decimal("100"))
+        JournalLine.objects.create(journal=auto_invoice_journal,account=sales,credit=Decimal("100"))
+        income_journal=JournalEntry.objects.create(
+            entry_no="ACC-JV-INC-01",entry_date=today,narration="Other income",posted=True,
+        )
+        JournalLine.objects.create(journal=income_journal,account=receivable,debit=Decimal("25"))
+        JournalLine.objects.create(journal=income_journal,account=sales,credit=Decimal("25"))
+        expense_journal=JournalEntry.objects.create(
+            entry_no="ACC-JV-EXP-01",entry_date=today,narration="Rent expense",posted=True,
+        )
+        JournalLine.objects.create(journal=expense_journal,account=rent,debit=Decimal("30"))
+        JournalLine.objects.create(journal=expense_journal,account=bank,credit=Decimal("30"))
+
+        response=self.client.get(reverse("accounts"))
+
+        self.assertEqual(response.status_code,200)
+        self.assertEqual([period["label"] for period in response.context["summaries"]],["Today","This month","This year"])
+        for period in response.context["summaries"]:
+            self.assertEqual(period["invoice_total"],Decimal("120"))
+            self.assertEqual(period["cash_received"],Decimal("80"))
+            self.assertEqual(period["cash_paid"],Decimal("30"))
+            self.assertEqual(period["ledger_income"],Decimal("125"))
+            self.assertEqual(period["ledger_expenses"],Decimal("30"))
+            self.assertEqual(period["ledger_profit"],Decimal("95"))
+        self.assertContains(response,"Accounts & KPIs")
+        self.assertContains(response,"Recent Posted Journals")
+        account_rows={account.code:account for account in response.context["accounts"]}
+        self.assertEqual(account_rows["6100"].balance_amount,Decimal("30"))
+        self.assertEqual(account_rows["6100"].balance_side,"Dr")
+
+    def test_account_creation_and_balanced_journal_posting(self):
+        account_form_response=self.client.get(reverse("account_add"))
+        self.assertEqual(account_form_response.status_code,200)
+        account_response=self.client.post(reverse("account_add"),{
+            "code":"6100",
+            "name":"Office Rent",
+            "account_type":Account.EXPENSE,
+            "is_active":"on",
+        })
+        self.assertRedirects(account_response,reverse("accounts"))
+        expense=Account.objects.get(code="6100")
+        bank=Account.objects.create(code="1000",name="Bank",account_type=Account.ASSET)
+        journal_data={
+            "entry_no":"JV-TEST-001",
+            "entry_date":timezone.localdate().isoformat(),
+            "narration":"Monthly rent",
+            "lines-TOTAL_FORMS":"2",
+            "lines-INITIAL_FORMS":"0",
+            "lines-MIN_NUM_FORMS":"0",
+            "lines-MAX_NUM_FORMS":"20",
+            "lines-0-account":str(expense.pk),
+            "lines-0-debit":"100.00",
+            "lines-0-credit":"0.00",
+            "lines-1-account":str(bank.pk),
+            "lines-1-debit":"0.00",
+            "lines-1-credit":"90.00",
+        }
+
+        invalid_response=self.client.post(reverse("journal_add"),journal_data)
+
+        self.assertEqual(invalid_response.status_code,200)
+        self.assertContains(invalid_response,"Journal debits and credits must balance.")
+        self.assertFalse(JournalEntry.objects.exists())
+
+        journal_data["lines-0-credit"]="1.00"
+        line_error_response=self.client.post(reverse("journal_add"),journal_data)
+        self.assertContains(
+            line_error_response,
+            "Enter either a debit or a credit on each line, not both.",
+        )
+        journal_data["lines-0-credit"]="0.00"
+        journal_data["lines-1-credit"]="100.00"
+        response=self.client.post(reverse("journal_add"),journal_data)
+
+        self.assertRedirects(response,reverse("accounts"))
+        journal=JournalEntry.objects.get(entry_no="JV-TEST-001")
+        self.assertTrue(journal.posted)
+        self.assertEqual(journal.lines.aggregate(total=Sum("debit"))["total"],Decimal("100.00"))
+        self.assertEqual(journal.lines.aggregate(total=Sum("credit"))["total"],Decimal("100.00"))
+
+    def test_reserved_system_account_conflicts_are_reported_before_bill_creation(self):
+        Account.objects.create(
+            code="SYS-AR",
+            name="Misconfigured Receivable",
+            account_type=Account.LIABILITY,
+        )
+        with self.assertRaises(ValidationError):
+            Account(
+                code="sys-custom",
+                name="Reserved Code",
+                account_type=Account.ASSET,
+            ).full_clean()
+        form=InvoiceEntryForm(data={
+            "invoice_no":"ACC-INV-CONFLICT",
+            "customer":str(self.customer.pk),
+            "schedule":"",
+            "tax_amount":"0",
+        })
+        self.assertFalse(form.is_valid())
+        self.assertTrue(any("SYS-AR" in error for error in form.non_field_errors()))
+
+
+class CashBookTests(TestCase):
+    def setUp(self):
+        self.admin=get_user_model().objects.create_user(
+            username="cashbook-admin",
+            password="pass",
+            is_staff=True,
+        )
+        self.client.force_login(self.admin)
+
+    def test_daily_cash_count_drives_cash_in_hand_and_next_day_opening(self):
+        today=timezone.localdate()
+        yesterday=today-date.resolution
+        CashBookEntry.objects.create(
+            voucher_no="CB-OPEN-001",
+            entry_date=yesterday,
+            entry_type=CashBookEntry.RECEIPT,
+            classification="Opening receipt",
+            particulars="Previous day receipt",
+            amount=Decimal("1000"),
+        )
+        CashBookEntry.objects.create(
+            voucher_no="CB-OPEN-002",
+            entry_date=yesterday,
+            entry_type=CashBookEntry.PAYMENT,
+            classification="Expense",
+            particulars="Previous day expense",
+            amount=Decimal("200"),
+        )
+
+        response=self.client.get(reverse("cashbook"),{"date":today.isoformat()})
+
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.context["opening_balance"],Decimal("800"))
+        self.assertEqual(response.context["expected_balance"],Decimal("800"))
+        self.assertNotContains(response,"cashbook-summary-grid")
+        self.assertContains(response,"View reports")
+        self.assertContains(response,"Download daily PDF")
+        page=response.content.decode()
+        self.assertLess(page.index('id="cashbook-date"'),page.index("＋ Add transaction"))
+        self.assertLess(page.index("＋ Add transaction"),page.index("View reports"))
+        self.assertLess(page.index("View reports"),page.index("Download daily PDF"))
+        self.assertContains(response,'data-denomination="500"')
+        self.assertContains(response,"Number of notes / coins")
+        CashBookEntry.objects.create(
+            voucher_no="CB-OPEN-003",
+            entry_date=yesterday,
+            entry_type=CashBookEntry.RECEIPT,
+            classification="Late receipt",
+            particulars="Added after opening the next day",
+            amount=Decimal("50"),
+        )
+        response=self.client.get(reverse("cashbook"),{"date":today.isoformat()})
+        self.assertEqual(response.context["opening_balance"],Decimal("850"))
+
+        count_response=self.client.post(reverse("cashbook"),{
+            "action":"save_cash_count",
+            "cash_date":today.isoformat(),
+            "opening_balance":"850.00",
+            "notes_500":"1",
+            "notes_200":"1",
+            "notes_100":"0",
+            "notes_50":"0",
+            "notes_20":"0",
+            "notes_10":"0",
+            "notes_5":"0",
+            "notes_2":"0",
+            "notes_1":"0",
+        })
+
+        self.assertRedirects(count_response,f"{reverse('cashbook')}?date={today.isoformat()}")
+        day=CashBookDay.objects.get(cash_date=today)
+        self.assertEqual(day.cash_counted,700)
+        next_day_response=self.client.get(
+            reverse("cashbook"),
+            {"date":(today+date.resolution).isoformat()},
+        )
+        self.assertEqual(next_day_response.context["opening_balance"],Decimal("700"))
+
+    def test_entry_records_receipts_payments_narration_and_running_balance(self):
+        today=timezone.localdate()
+        entry_form_response=self.client.get(
+            reverse("cashbook_add"),
+            {"date":today.isoformat()},
+        )
+        self.assertEqual(entry_form_response.status_code,200)
+        self.assertContains(entry_form_response,"Narration")
+        self.assertNotContains(entry_form_response,"Quick guide")
+
+        receipt_response=self.client.post(reverse("cashbook_add"),{
+            "entry_date":today.isoformat(),
+            "entry_type":CashBookEntry.RECEIPT,
+            "classification":"Customer receipt",
+            "particulars":"Collected for LR 1001",
+            "amount":"1500.00",
+            "reference":"LR-1001",
+        })
+
+        self.assertRedirects(receipt_response,f"{reverse('cashbook')}?date={today.isoformat()}")
+        receipt=CashBookEntry.objects.get(entry_date=today)
+        self.assertTrue(receipt.voucher_no.startswith("CB-"))
+        self.assertEqual(receipt.created_by,self.admin)
+
+        payment_response=self.client.post(reverse("cashbook_add"),{
+            "entry_date":today.isoformat(),
+            "entry_type":CashBookEntry.PAYMENT,
+            "classification":"Fuel",
+            "particulars":"Vehicle fuel",
+            "amount":"350.00",
+            "reference":"",
+        })
+        self.assertEqual(payment_response.status_code,302)
+        cashbook_response=self.client.get(reverse("cashbook"),{"date":today.isoformat()})
+
+        self.assertEqual(cashbook_response.context["receipts"],Decimal("1500.00"))
+        self.assertEqual(cashbook_response.context["payments"],Decimal("350.00"))
+        self.assertEqual(cashbook_response.context["expected_balance"],Decimal("1150.00"))
+        items=cashbook_response.context["items"]
+        self.assertEqual(items[0].running_balance,Decimal("1500.00"))
+        self.assertEqual(items[1].running_balance,Decimal("1150.00"))
+        self.assertContains(cashbook_response,"Collected for LR 1001")
+
+    def test_daily_report_page_and_pdf_include_selected_date_summary(self):
+        today=timezone.localdate()
+        CashBookEntry.objects.create(
+            voucher_no="CB-REPORT-001",
+            entry_date=today,
+            entry_type=CashBookEntry.RECEIPT,
+            classification="Customer receipt",
+            particulars="Daily report receipt",
+            amount=Decimal("225.00"),
+        )
+
+        report_response=self.client.get(
+            reverse("cashbook_report"),
+            {"date":today.isoformat()},
+        )
+        self.assertEqual(report_response.status_code,200)
+        self.assertContains(report_response,"Daily Cash Book Report")
+        self.assertContains(report_response,"Daily report receipt")
+        self.assertContains(report_response,"row-cols-sm-2 row-cols-xl-3")
+        self.assertContains(report_response,"cashbook-report-kpi cashbook-kpi-opening")
+
+        pdf_response=self.client.get(
+            reverse("cashbook_report_pdf"),
+            {"date":today.isoformat()},
+        )
+        self.assertEqual(pdf_response.status_code,200)
+        self.assertEqual(pdf_response["Content-Type"],"application/pdf")
+        self.assertIn(b"%PDF",pdf_response.content[:10])
+        self.assertIn(f'cashbook-{today.isoformat()}.pdf',pdf_response["Content-Disposition"])
+
+
+class EmployeeCashExpenseTests(TestCase):
+    def setUp(self):
+        self.employee=get_user_model().objects.create_user(
+            username="expense-employee",
+            password="pass",
+        )
+        self.other_employee=get_user_model().objects.create_user(
+            username="other-expense-employee",
+            password="pass",
+        )
+        self.admin=get_user_model().objects.create_user(
+            username="expense-admin",
+            password="pass",
+            is_staff=True,
+        )
+        self.client.force_login(self.employee)
+
+    def test_employee_expense_is_saved_as_cash_payment_with_employee_attribution(self):
+        today=timezone.localdate()
+        response=self.client.post(reverse("employee_expenses"),{
+            "entry_date":today.isoformat(),
+            "classification":"Tea and refreshments",
+            "particulars":"Tea for office staff",
+            "amount":"120.00",
+            "reference":"SHOP-27",
+        })
+
+        self.assertRedirects(response,reverse("employee_expenses"))
+        expense=CashBookEntry.objects.get()
+        self.assertEqual(expense.entry_type,CashBookEntry.PAYMENT)
+        self.assertEqual(expense.created_by,self.employee)
+        self.assertTrue(expense.voucher_no.startswith("CB-"))
+        self.assertContains(self.client.get(reverse("employee_expenses")),"Tea for office staff")
+        self.assertEqual(self.client.get(reverse("cashbook")).status_code,403)
+
+    def test_employee_sees_only_own_expenses_while_staff_report_shows_recorder(self):
+        today=timezone.localdate()
+        CashBookEntry.objects.create(
+            voucher_no="CB-OWN-001",
+            entry_date=today,
+            entry_type=CashBookEntry.PAYMENT,
+            classification="Tea",
+            particulars="Own expense",
+            amount=Decimal("45"),
+            created_by=self.employee,
+        )
+        CashBookEntry.objects.create(
+            voucher_no="CB-OTHER-001",
+            entry_date=today,
+            entry_type=CashBookEntry.PAYMENT,
+            classification="Supplies",
+            particulars="Other employee expense",
+            amount=Decimal("250"),
+            created_by=self.other_employee,
+        )
+
+        response=self.client.get(reverse("employee_expenses"))
+
+        self.assertContains(response,"Own expense")
+        self.assertNotContains(response,"Other employee expense")
+        self.client.force_login(self.admin)
+        report_response=self.client.get(reverse("cashbook_report"),{"date":today.isoformat()})
+        self.assertContains(report_response,"Own expense")
+        self.assertContains(report_response,self.employee.username)
+        self.assertContains(report_response,"Other employee expense")
 
 
 class ConsignmentImportTests(TestCase):
@@ -249,7 +624,10 @@ class ConsignmentImportTests(TestCase):
         self.assertEqual(paid_lookup.json()["paid"], "Y")
         self.assertEqual(paid_lookup.json()["bill_amount"], "0.00")
         self.assertEqual(paid_lookup.json()["payment_status"], "Already Paid")
-        self.assertContains(self.client.get(reverse("import_consignments")), "Recent daily uploads")
+        import_page=self.client.get(reverse("import_consignments"))
+        self.assertContains(import_page,"Recent uploads")
+        self.assertNotContains(import_page,"Supported columns")
+        self.assertNotContains(import_page,"Each upload is saved as a dated batch")
 
     def test_import_keeps_support_for_existing_csv_column_names(self):
         csv_content = (
@@ -813,7 +1191,12 @@ class EmployeeBillEntryTests(TestCase):
         self.assertEqual(invoice.subtotal, 20)
         self.assertEqual(invoice.total, 24)
         self.assertEqual(invoice.created_by, self.employee)
+        self.assertEqual(invoice.status,"posted")
         self.assertEqual(InvoiceLine.objects.filter(invoice=invoice).count(), 1)
+        journal=JournalEntry.objects.get(entry_no=f"AUTO-SI-{invoice.pk}")
+        self.assertTrue(journal.posted)
+        self.assertEqual(journal.lines.aggregate(total=Sum("debit"))["total"],Decimal("24.00"))
+        self.assertEqual(journal.lines.aggregate(total=Sum("credit"))["total"],Decimal("24.00"))
         self.assertContains(self.client.get(reverse("bill_print", args=[invoice.pk])), "Transport service")
 
     def test_lr_is_billed_from_the_separate_bill_form(self):

@@ -1,6 +1,7 @@
 import csv, io
 import re
 import uuid
+from html import escape
 from functools import wraps
 from decimal import Decimal, InvalidOperation
 from datetime import date, timedelta, datetime
@@ -13,11 +14,17 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Sum, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from openpyxl import load_workbook
-from .models import Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, InvoiceImportBatch, CashBookEntry, TDSEntry, SalesInvoice, BillingSchedule, InvoiceLine
-from .forms import BranchForm, CustomerForm, DestinationForm, GoodsReceiptForm, RateMasterForm, ConsignmentForm, EmployeeConsignmentForm, LorryReceiptForm, LorryReceiptStatusForm, CashBookForm, TDSForm, InvoiceEntryForm, InvoiceLineFormSet, StaffUserCreationForm
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from .models import Account, Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, InvoiceImportBatch, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice, BillingSchedule, InvoiceLine, JournalEntry, JournalLine
+from .forms import AccountForm, BranchForm, CustomerForm, DestinationForm, GoodsReceiptForm, RateMasterForm, ConsignmentForm, EmployeeConsignmentForm, LorryReceiptForm, LorryReceiptStatusForm, CashBookForm, CashBookDayForm, EmployeeCashExpenseForm, TDSForm, InvoiceEntryForm, InvoiceLineFormSet, JournalEntryForm, JournalLineFormSet, StaffUserCreationForm
 
 def staff_required(view):
     @login_required
@@ -384,8 +391,157 @@ def lr_document(request,pk):
         as_attachment=True,
         filename=item.documents.name.rsplit("/",1)[-1],
     )
+
+def _cashbook_net(entries):
+    receipts=entries.filter(entry_type=CashBookEntry.RECEIPT).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    payments=entries.filter(entry_type=CashBookEntry.PAYMENT).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    return receipts-payments
+
+def _cashbook_opening_balance(selected_date):
+    previous=CashBookDay.objects.filter(cash_date__lt=selected_date).order_by("-cash_date").first()
+    if previous:
+        if previous.counted_at:
+            balance=Decimal(previous.cash_counted)
+            balance+=_cashbook_net(CashBookEntry.objects.filter(
+                entry_date=previous.cash_date,
+                created_at__gt=previous.counted_at,
+            ))
+        else:
+            balance=previous.opening_balance+_cashbook_net(
+                CashBookEntry.objects.filter(entry_date=previous.cash_date),
+            )
+        balance+=_cashbook_net(CashBookEntry.objects.filter(
+            entry_date__gt=previous.cash_date,
+            entry_date__lt=selected_date,
+        ))
+        return balance
+    return _cashbook_net(CashBookEntry.objects.filter(entry_date__lt=selected_date))
+
+def _get_cashbook_day(selected_date):
+    day,_=CashBookDay.objects.get_or_create(
+        cash_date=selected_date,
+        defaults={"opening_balance":_cashbook_opening_balance(selected_date)},
+    )
+    if not day.counted_at:
+        opening_balance=_cashbook_opening_balance(selected_date)
+        if day.opening_balance!=opening_balance:
+            day.opening_balance=opening_balance
+            day.save(update_fields=["opening_balance"])
+    return day
+
+def _new_cashbook_voucher():
+    while True:
+        voucher=f"CB-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        if not CashBookEntry.objects.filter(voucher_no=voucher).exists():
+            return voucher
+
+def _cashbook_daily_data(selected_date,day,count_form=None):
+    items=list(CashBookEntry.objects.filter(entry_date=selected_date).select_related("created_by").order_by("created_at","id"))
+    receipts=sum((item.amount for item in items if item.entry_type==CashBookEntry.RECEIPT),Decimal("0.00"))
+    payments=sum((item.amount for item in items if item.entry_type==CashBookEntry.PAYMENT),Decimal("0.00"))
+    running_balance=day.opening_balance
+    for item in items:
+        running_balance += item.amount if item.entry_type==CashBookEntry.RECEIPT else -item.amount
+        item.running_balance=running_balance
+    counted_cash=Decimal(day.cash_counted) if day.counted_at else None
+    denominations=(
+        (500,"notes_500","notes"),
+        (200,"notes_200","notes"),
+        (100,"notes_100","notes"),
+        (50,"notes_50","notes"),
+        (20,"notes_20","notes"),
+        (10,"notes_10","notes"),
+        (5,"notes_5","coins / notes"),
+        (2,"notes_2","coins"),
+        (1,"notes_1","coins"),
+    )
+    denomination_rows=[
+        {
+            "value":value,
+            "unit":unit,
+            "field":count_form[field_name] if count_form else None,
+            "count":getattr(day,field_name),
+            "total":value*getattr(day,field_name),
+        }
+        for value,field_name,unit in denominations
+    ]
+    return {
+        "items":items,
+        "selected_date":selected_date,
+        "day":day,
+        "opening_balance":day.opening_balance,
+        "receipts":receipts,
+        "payments":payments,
+        "expected_balance":running_balance,
+        "counted_cash":counted_cash,
+        "cash_variance":counted_cash-running_balance if counted_cash is not None else None,
+        "has_cash_count":counted_cash is not None,
+        "has_cash_variance":counted_cash is not None and counted_cash!=running_balance,
+        "counted_at":day.counted_at,
+        "denomination_rows":denomination_rows,
+    }
+
+def _cashbook_pdf_table_style():
+    return TableStyle([
+        ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#202a38")),
+        ("TEXTCOLOR",(0,0),(-1,0),colors.white),
+        ("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),
+        ("FONTSIZE",(0,0),(-1,-1),7.5),
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#f5f7fa")]),
+        ("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#dce2eb")),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),
+        ("ALIGN",(-1,0),(-1,-1),"RIGHT"),
+        ("LEFTPADDING",(0,0),(-1,-1),5),
+        ("RIGHTPADDING",(0,0),(-1,-1),5),
+        ("TOPPADDING",(0,0),(-1,-1),5),
+        ("BOTTOMPADDING",(0,0),(-1,-1),5),
+    ])
+
 @staff_required
-def cashbook_add(request): return save_form(request,CashBookForm,"erp/form.html","Cash Book Entry","cashbook")
+def cashbook_add(request):
+    raw_date=request.GET.get("date")
+    try:
+        selected_date=date.fromisoformat(raw_date) if raw_date else timezone.localdate()
+    except ValueError:
+        messages.error(request,"Choose a valid cash book date.")
+        return redirect("cashbook")
+    form=CashBookForm(request.POST or None,initial={"entry_date":selected_date})
+    if request.method=="POST" and form.is_valid():
+        entry=form.save(commit=False)
+        entry.voucher_no=_new_cashbook_voucher()
+        entry.created_by=request.user
+        entry.save()
+        _get_cashbook_day(entry.entry_date)
+        messages.success(request,"Cash book transaction saved.")
+        return redirect(f"{reverse('cashbook')}?date={entry.entry_date.isoformat()}")
+    return render(request,"erp/cashbook_entry_form.html",{
+        "form":form,
+        "selected_date":selected_date,
+    })
+
+@login_required
+def employee_expenses(request):
+    if request.user.is_staff:
+        return redirect("cashbook")
+    form=EmployeeCashExpenseForm(request.POST or None,initial={"entry_date":timezone.localdate()})
+    if request.method=="POST" and form.is_valid():
+        entry=form.save(commit=False)
+        entry.voucher_no=_new_cashbook_voucher()
+        entry.entry_type=CashBookEntry.PAYMENT
+        entry.created_by=request.user
+        entry.save()
+        _get_cashbook_day(entry.entry_date)
+        messages.success(request,"Company expense saved.")
+        return redirect("employee_expenses")
+    items=CashBookEntry.objects.filter(
+        created_by=request.user,
+        entry_type=CashBookEntry.PAYMENT,
+    ).order_by("-entry_date","-id")[:25]
+    return render(request,"erp/employee_expenses.html",{
+        "form":form,
+        "items":items,
+    })
+
 @staff_required
 def tds_add(request): return save_form(request,TDSForm,"erp/form.html","TDS Entry","tds_list")
 
@@ -574,8 +730,171 @@ def update_status(request,pk):
 
 @staff_required
 def cashbook(request):
-    items=CashBookEntry.objects.order_by("-entry_date","-id")
-    return render(request,"erp/cashbook.html",{"items":items,"receipts":items.filter(entry_type="receipt").aggregate(v=Sum("amount"))["v"] or 0,"payments":items.filter(entry_type="payment").aggregate(v=Sum("amount"))["v"] or 0})
+    raw_date=request.POST.get("cash_date") if request.method=="POST" else request.GET.get("date")
+    try:
+        selected_date=date.fromisoformat(raw_date) if raw_date else timezone.localdate()
+    except ValueError:
+        messages.error(request,"Choose a valid cash book date.")
+        return redirect("cashbook")
+    day=_get_cashbook_day(selected_date)
+    if request.method=="POST":
+        if request.POST.get("action")!="save_cash_count":
+            messages.error(request,"Choose a valid cash book action.")
+            return redirect(f"{reverse('cashbook')}?date={selected_date.isoformat()}")
+        count_form=CashBookDayForm(request.POST,instance=day)
+        if count_form.is_valid():
+            day=count_form.save(commit=False)
+            day.counted_at=timezone.now()
+            day.counted_by=request.user
+            day.save()
+            messages.success(request,"Daily cash count saved.")
+            return redirect(f"{reverse('cashbook')}?date={selected_date.isoformat()}")
+    else:
+        count_form=CashBookDayForm(instance=day)
+    context=_cashbook_daily_data(selected_date,day,count_form)
+    context["count_form"]=count_form
+    return render(request,"erp/cashbook.html",context)
+
+@staff_required
+def cashbook_report(request):
+    raw_date=request.GET.get("date")
+    try:
+        selected_date=date.fromisoformat(raw_date) if raw_date else timezone.localdate()
+    except ValueError:
+        messages.error(request,"Choose a valid cash book report date.")
+        return redirect("cashbook")
+    day=_get_cashbook_day(selected_date)
+    return render(request,"erp/cashbook_report.html",_cashbook_daily_data(selected_date,day))
+
+@staff_required
+def cashbook_report_pdf(request):
+    raw_date=request.GET.get("date")
+    try:
+        selected_date=date.fromisoformat(raw_date) if raw_date else timezone.localdate()
+    except ValueError:
+        messages.error(request,"Choose a valid cash book report date.")
+        return redirect("cashbook")
+    day=_get_cashbook_day(selected_date)
+    data=_cashbook_daily_data(selected_date,day)
+    buffer=io.BytesIO()
+    document=SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        rightMargin=12*mm,
+        leftMargin=12*mm,
+        topMargin=12*mm,
+        bottomMargin=12*mm,
+        title=f"Cash Book - {selected_date.isoformat()}",
+    )
+    styles=getSampleStyleSheet()
+    styles.add(ParagraphStyle(
+        name="CashBookCell",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=7.5,
+        leading=9,
+        spaceAfter=0,
+    ))
+    styles.add(ParagraphStyle(
+        name="CashBookTitle",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=17,
+        leading=21,
+        alignment=0,
+        textColor=colors.HexColor("#202a38"),
+        spaceAfter=3,
+    ))
+    styles.add(ParagraphStyle(
+        name="CashBookDate",
+        parent=styles["BodyText"],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#667085"),
+        spaceAfter=10,
+    ))
+    cell_style=styles["CashBookCell"]
+    def pdf_cell(value):
+        return Paragraph(escape(str(value)),cell_style)
+    def money(value):
+        return f"INR {Decimal(value):,.2f}"
+    story=[
+        Paragraph("SRD LOGISTICS — DAILY CASH BOOK",styles["CashBookTitle"]),
+        Paragraph(selected_date.strftime("%A, %d %B %Y"),styles["CashBookDate"]),
+    ]
+    summary_rows=[
+        [pdf_cell("Opening cash"),pdf_cell(money(data["opening_balance"])),pdf_cell("Cash received"),pdf_cell(money(data["receipts"]))],
+        [pdf_cell("Expenses / paid"),pdf_cell(money(data["payments"])),pdf_cell("Expected balance"),pdf_cell(money(data["expected_balance"]))],
+        [pdf_cell("Cash in hand"),pdf_cell(money(data["counted_cash"]) if data["has_cash_count"] else "Not counted"),pdf_cell("Count difference"),pdf_cell(money(data["cash_variance"]) if data["has_cash_count"] else "—")],
+    ]
+    summary_table=Table(summary_rows,colWidths=[42*mm,50*mm,42*mm,50*mm])
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#f4f6fa")),
+        ("TEXTCOLOR",(0,0),(-1,-1),colors.HexColor("#253246")),
+        ("FONTNAME",(0,0),(-1,-1),"Helvetica"),
+        ("FONTSIZE",(0,0),(-1,-1),8),
+        ("FONTNAME",(0,0),(0,-1),"Helvetica-Bold"),
+        ("FONTNAME",(2,0),(2,-1),"Helvetica-Bold"),
+        ("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#dce2eb")),
+        ("INNERGRID",(0,0),(-1,-1),0.35,colors.HexColor("#dce2eb")),
+        ("VALIGN",(0,0),(-1,-1),"MIDDLE"),
+        ("LEFTPADDING",(0,0),(-1,-1),7),
+        ("RIGHTPADDING",(0,0),(-1,-1),7),
+        ("TOPPADDING",(0,0),(-1,-1),6),
+        ("BOTTOMPADDING",(0,0),(-1,-1),6),
+    ]))
+    story.extend([summary_table,Spacer(1,7*mm),Paragraph("Cash denomination count",styles["Heading2"])])
+    denomination_data=[[pdf_cell("Denomination"),pdf_cell("Notes / coins"),pdf_cell("Value")]]
+    for row in data["denomination_rows"]:
+        denomination_data.append([
+            pdf_cell(f"INR {row['value']}"),
+            pdf_cell(row["count"]),
+            pdf_cell(money(row["total"])),
+        ])
+    denomination_data.append([
+        pdf_cell("Counted total"),
+        "",
+        pdf_cell(money(day.cash_counted) if data["has_cash_count"] else "Not counted"),
+    ])
+    denomination_table=Table(denomination_data,colWidths=[35*mm,35*mm,42*mm],repeatRows=1)
+    denomination_table.setStyle(_cashbook_pdf_table_style())
+    story.extend([denomination_table,Spacer(1,7*mm),Paragraph("Transactions",styles["Heading2"])])
+    transaction_data=[[
+        pdf_cell("Voucher"),
+        pdf_cell("Flow"),
+        pdf_cell("Category"),
+        pdf_cell("Narration"),
+        pdf_cell("Reference"),
+        pdf_cell("Entered by"),
+        pdf_cell("Received"),
+        pdf_cell("Paid"),
+        pdf_cell("Balance"),
+    ]]
+    for item in data["items"]:
+        transaction_data.append([
+            pdf_cell(item.voucher_no),
+            pdf_cell(item.get_entry_type_display()),
+            pdf_cell(item.classification),
+            pdf_cell(item.particulars),
+            pdf_cell(item.reference or "—"),
+            pdf_cell(item.created_by.username if item.created_by else "—"),
+            pdf_cell(money(item.amount) if item.entry_type==CashBookEntry.RECEIPT else "—"),
+            pdf_cell(money(item.amount) if item.entry_type==CashBookEntry.PAYMENT else "—"),
+            pdf_cell(money(item.running_balance)),
+        ])
+    if not data["items"]:
+        transaction_data.append([pdf_cell("No entries for this day"),"","","","","","","",""])
+    transaction_table=Table(
+        transaction_data,
+        colWidths=[25*mm,18*mm,27*mm,50*mm,22*mm,24*mm,25*mm,25*mm,28*mm],
+        repeatRows=1,
+    )
+    transaction_table.setStyle(_cashbook_pdf_table_style())
+    story.append(transaction_table)
+    document.build(story)
+    response=HttpResponse(buffer.getvalue(),content_type="application/pdf")
+    response["Content-Disposition"]=f'attachment; filename="cashbook-{selected_date.isoformat()}.pdf"'
+    return response
 @staff_required
 def tds_list(request):
     return render(request,"erp/tds.html",{"items":TDSEntry.objects.select_related("customer").order_by("-transaction_date")})
@@ -634,9 +953,139 @@ def user_reports(request):
         "unassigned":unassigned,
     })
 
+def _period_accounting_totals(start_date,end_date):
+    period_invoices=SalesInvoice.objects.filter(
+        invoice_date__gte=start_date,
+        invoice_date__lte=end_date,
+    ).exclude(status="cancelled")
+    invoice_total=period_invoices.aggregate(total=Sum("total"))["total"] or Decimal("0.00")
+    invoice_income=period_invoices.aggregate(total=Sum("subtotal"))["total"] or Decimal("0.00")
+    cash_received=CashBookEntry.objects.filter(
+        entry_date__gte=start_date,
+        entry_date__lte=end_date,
+        entry_type=CashBookEntry.RECEIPT,
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    cash_paid=CashBookEntry.objects.filter(
+        entry_date__gte=start_date,
+        entry_date__lte=end_date,
+        entry_type=CashBookEntry.PAYMENT,
+    ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    posted_lines=JournalLine.objects.filter(
+        journal__posted=True,
+        journal__entry_date__gte=start_date,
+        journal__entry_date__lte=end_date,
+    )
+    income_totals=posted_lines.filter(account__account_type=Account.INCOME).exclude(
+        journal__entry_no__startswith="AUTO-SI-",
+    ).aggregate(
+        debit=Sum("debit"),credit=Sum("credit"),
+    )
+    expense_totals=posted_lines.filter(account__account_type=Account.EXPENSE).aggregate(
+        debit=Sum("debit"),credit=Sum("credit"),
+    )
+    journal_income=(income_totals["credit"] or Decimal("0.00"))-(income_totals["debit"] or Decimal("0.00"))
+    ledger_income=invoice_income+journal_income
+    ledger_expenses=(expense_totals["debit"] or Decimal("0.00"))-(expense_totals["credit"] or Decimal("0.00"))
+    return {
+        "invoice_total":invoice_total,
+        "cash_received":cash_received,
+        "cash_paid":cash_paid,
+        "ledger_income":ledger_income,
+        "ledger_expenses":ledger_expenses,
+        "ledger_profit":ledger_income-ledger_expenses,
+    }
+
+@staff_required
+def accounts_dashboard(request):
+    today=timezone.localdate()
+    periods=(
+        ("Today",today,today),
+        ("This month",today.replace(day=1),today),
+        ("This year",date(today.year,1,1),today),
+    )
+    summaries=[
+        {"label":label,**_period_accounting_totals(start_date,end_date)}
+        for label,start_date,end_date in periods
+    ]
+    account_totals={
+        row["account_id"]:row
+        for row in JournalLine.objects.filter(
+            journal__posted=True,
+            journal__entry_date__lte=today,
+        ).values("account_id").annotate(debit=Sum("debit"),credit=Sum("credit"))
+    }
+    accounts=list(Account.objects.order_by("code"))
+    for account in accounts:
+        totals=account_totals.get(account.pk,{})
+        debit=totals.get("debit") or Decimal("0.00")
+        credit=totals.get("credit") or Decimal("0.00")
+        debit_normal=account.account_type in (Account.ASSET,Account.EXPENSE)
+        balance=debit-credit if debit_normal else credit-debit
+        account.balance_amount=abs(balance)
+        account.balance_side=("Dr" if debit_normal else "Cr") if balance >= 0 else ("Cr" if debit_normal else "Dr")
+    return render(request,"erp/accounts.html",{
+        "summaries":summaries,
+        "accounts":accounts,
+        "active_account_count":sum(1 for account in accounts if account.is_active),
+        "posted_journals":JournalEntry.objects.filter(posted=True).count(),
+        "recent_journals":JournalEntry.objects.filter(posted=True).annotate(
+            total_debit=Sum("lines__debit"),
+            total_credit=Sum("lines__credit"),
+        ).order_by("-entry_date","-id")[:8],
+    })
+
+@staff_required
+def account_add(request):
+    form=AccountForm(request.POST or None)
+    if request.method=="POST" and form.is_valid():
+        form.save()
+        messages.success(request,"Account saved.")
+        return redirect("accounts")
+    return render(request,"erp/form.html",{"form":form,"title":"Account"})
+
+def _new_journal_reference():
+    while True:
+        reference=f"JV-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
+        if not JournalEntry.objects.filter(entry_no=reference).exists():
+            return reference
+
+@staff_required
+def journal_add(request):
+    initial={"entry_no":_new_journal_reference()}
+    form=JournalEntryForm(request.POST or None,initial=initial)
+    line_formset=JournalLineFormSet(request.POST or None,prefix="lines")
+    if request.method=="POST" and form.is_valid() and line_formset.is_valid():
+        with transaction.atomic():
+            journal=form.save(commit=False)
+            journal.posted=True
+            journal.save()
+            for line_form in line_formset.forms:
+                line=line_form.cleaned_data
+                account=line.get("account")
+                debit=line.get("debit") or Decimal("0.00")
+                credit=line.get("credit") or Decimal("0.00")
+                if account and (debit or credit):
+                    JournalLine.objects.create(
+                        journal=journal,
+                        account=account,
+                        debit=debit,
+                        credit=credit,
+                    )
+        messages.success(request,"Balanced journal posted.")
+        return redirect("accounts")
+    return render(request,"erp/journal_form.html",{
+        "form":form,
+        "line_formset":line_formset,
+        "active_accounts":Account.objects.filter(is_active=True).order_by("code"),
+    })
+
 @staff_required
 def reports(request):
-    return render(request,"erp/reports.html",{"billing":SalesInvoice.objects.aggregate(v=Sum("total"))["v"] or 0,"pending":Consignment.objects.exclude(status__in=["delivered","returned"]).count(),"tds":TDSEntry.objects.aggregate(v=Sum("tds_amount"))["v"] or 0})
+    return render(request,"erp/reports.html",{
+        "billing":SalesInvoice.objects.aggregate(v=Sum("total"))["v"] or 0,
+        "pending":Consignment.objects.exclude(status__in=["delivered","returned"]).count(),
+        "tds":TDSEntry.objects.aggregate(v=Sum("tds_amount"))["v"] or 0,
+    })
 
 @staff_required
 def billing(request):
@@ -694,7 +1143,9 @@ def bill_create(request):
             ]
             invoice.subtotal=sum(amounts,Decimal("0.00"))
             invoice.total=invoice.subtotal+invoice.tax_amount
+            invoice.status="posted"
             invoice.save()
+            _post_sales_invoice_to_ledger(invoice)
             for data,amount in zip(line_data,amounts):
                 consignment=data.get("consignment")
                 InvoiceLine.objects.create(
@@ -716,6 +1167,33 @@ def bill_create(request):
         "line_formset":line_formset,
         "billing_date":timezone.localdate(),
     })
+
+def _system_account(code,name,account_type):
+    account,_=Account.objects.get_or_create(
+        code=code,
+        defaults={"name":name,"account_type":account_type},
+    )
+    if account.account_type != account_type:
+        raise ValueError(f"System account {code} must have account type {account_type}.")
+    return account
+
+def _post_sales_invoice_to_ledger(invoice):
+    if invoice.total <= 0:
+        return
+    receivable=_system_account("SYS-AR","Accounts Receivable",Account.ASSET)
+    sales=_system_account("SYS-SALES","Sales Revenue",Account.INCOME)
+    tax_payable=_system_account("SYS-TAX","GST Payable",Account.LIABILITY)
+    journal=JournalEntry.objects.create(
+        entry_no=f"AUTO-SI-{invoice.pk}",
+        entry_date=invoice.invoice_date,
+        narration=f"Sales invoice {invoice.invoice_no}",
+        posted=True,
+    )
+    JournalLine.objects.create(journal=journal,account=receivable,debit=invoice.total)
+    if invoice.subtotal:
+        JournalLine.objects.create(journal=journal,account=sales,credit=invoice.subtotal)
+    if invoice.tax_amount:
+        JournalLine.objects.create(journal=journal,account=tax_payable,credit=invoice.tax_amount)
 
 @login_required
 def bill_print(request,pk):

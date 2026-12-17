@@ -1,1 +1,114 @@
-{% extends "erp/base.html" %}{% block content %}<div class="d-flex justify-content-between mb-3"><h2>Cash Book</h2><a class="btn btn-primary" href="{% url 'cashbook_add' %}">＋ New Entry</a></div><div class="row g-3 mb-3"><div class="col-md-6"><div class="metric"><div>Total Receipts (listed)</div><strong>₹{{ receipts|floatformat:2 }}</strong></div></div><div class="col-md-6"><div class="metric"><div>Total Payments (listed)</div><strong>₹{{ payments|floatformat:2 }}</strong></div></div></div><div class="panel table-responsive"><table class="table"><thead><tr><th>Date</th><th>Voucher</th><th>Type</th><th>Classification</th><th>Particulars</th><th>Amount</th></tr></thead><tbody>{% for x in items %}<tr><td>{{ x.entry_date }}</td><td>{{ x.voucher_no }}</td><td>{{ x.get_entry_type_display }}</td><td>{{ x.classification }}</td><td>{{ x.particulars }}</td><td>₹{{ x.amount }}</td></tr>{% empty %}<tr><td colspan="6" class="text-center text-secondary">No cash book entries.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
+{% extends "erp/base.html" %}
+{% block title %}Cash Book & Cash Control | SRD Logistics{% endblock %}
+{% block content %}
+<div class="cashbook-heading">
+  <h2 class="mb-0">Cash Book</h2>
+</div>
+<div class="cashbook-toolbar">
+  <form method="get" class="cashbook-date-filter">
+    <div class="cashbook-date-field">
+      <label class="form-label" for="cashbook-date">Working date</label>
+      <input id="cashbook-date" class="form-control" type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+    </div>
+    <button class="btn btn-outline-primary" type="submit">View day</button>
+  </form>
+  <div class="cashbook-actions">
+    <a class="btn btn-primary cashbook-add-button" href="{% url 'cashbook_add' %}?date={{ selected_date|date:'Y-m-d' }}">＋ Add transaction</a>
+    <a class="btn btn-outline-primary" href="{% url 'cashbook_report' %}?date={{ selected_date|date:'Y-m-d' }}">View reports</a>
+    <a class="btn btn-outline-dark" href="{% url 'cashbook_report_pdf' %}?date={{ selected_date|date:'Y-m-d' }}">Download daily PDF</a>
+  </div>
+</div>
+
+<div class="row g-3 mt-1">
+  <div class="col-xl-5 order-2">
+    <section class="panel cash-count-panel h-100">
+      <div class="section-heading">
+        <div>
+          <h5 class="mb-0">Count cash in hand</h5>
+        </div>
+        {% if counted_at %}<span class="badge text-bg-success">Count saved</span>{% else %}<span class="badge text-bg-warning">Count pending</span>{% endif %}
+      </div>
+      <form method="post" class="cash-count-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_cash_count">
+        <input type="hidden" name="cash_date" value="{{ selected_date|date:'Y-m-d' }}">
+        {% for error in count_form.non_field_errors %}<div class="alert alert-danger py-2">{{ error }}</div>{% endfor %}
+        <div class="mb-3">
+          <label class="form-label fw-semibold" for="{{ count_form.opening_balance.id_for_label }}">Opening cash (₹)</label>
+          {{ count_form.opening_balance }}
+          {% for error in count_form.opening_balance.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+        </div>
+        <div class="table-responsive">
+          <table class="table cash-denomination-table">
+            <thead><tr><th>Denomination</th><th>Number of notes / coins</th><th class="text-end">Value</th></tr></thead>
+            <tbody>
+              {% for row in denomination_rows %}
+              <tr>
+                <td><strong>₹{{ row.value }}</strong> <span class="small text-secondary">{{ row.unit }}</span></td>
+                <td>
+                  {{ row.field }}
+                  {% for error in row.field.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
+                </td>
+                <td class="text-end denomination-value" data-denomination="{{ row.value }}">₹{{ row.total|floatformat:2 }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><th colspan="2">Counted cash total</th><th class="text-end" id="cash-count-preview">₹{{ day.cash_counted|floatformat:2 }}</th></tr></tfoot>
+          </table>
+        </div>
+        <button class="btn btn-primary w-100" type="submit">Save daily cash count</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="col-xl-7 order-1">
+    <section class="panel cash-transactions-panel h-100">
+      <div class="section-heading">
+        <div>
+          <div class="page-eyebrow">{{ selected_date|date:"l, d F Y" }}</div>
+          <h5 class="mb-0">Daily transactions</h5>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle cashbook-entry-table">
+          <thead><tr><th>Type / voucher</th><th>Category & narration</th><th class="text-end">Amount</th><th class="text-end">Balance</th></tr></thead>
+          <tbody>
+            {% for item in items %}
+            <tr>
+              <td><span class="cash-flow-tag {% if item.entry_type == 'receipt' %}cash-flow-receipt{% else %}cash-flow-payment{% endif %}">{{ item.get_entry_type_display }}</span><div class="small text-secondary mt-1">{{ item.voucher_no }}</div>{% if item.created_by %}<div class="small text-secondary">By {{ item.created_by.username }}</div>{% endif %}</td>
+              <td><strong>{{ item.classification }}</strong><div>{{ item.particulars }}</div>{% if item.reference %}<div class="small text-secondary">Ref: {{ item.reference }}</div>{% endif %}</td>
+              <td class="text-end {% if item.entry_type == 'receipt' %}cashbook-positive{% else %}cashbook-negative{% endif %}">{% if item.entry_type == 'receipt' %}+{% else %}−{% endif %}₹{{ item.amount|floatformat:2 }}</td>
+              <td class="text-end fw-bold">₹{{ item.running_balance|floatformat:2 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="cashbook-empty-state"><span>₹</span><strong>No entries for this day</strong></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const counts = document.querySelectorAll(".cash-note-count");
+  const total = document.getElementById("cash-count-preview");
+  if (!counts.length || !total) return;
+  const updateTotal = () => {
+    const amount = Array.from(counts).reduce((sum, input) => {
+      const count = Number.parseInt(input.value || "0", 10) || 0;
+      return sum + count * Number.parseInt(input.dataset.denomination, 10);
+    }, 0);
+    document.querySelectorAll(".denomination-value[data-denomination]").forEach((cell) => {
+      const input = document.querySelector(`.cash-note-count[data-denomination="${cell.dataset.denomination}"]`);
+      const count = Number.parseInt(input.value || "0", 10) || 0;
+      cell.textContent = `₹${(count * Number.parseInt(cell.dataset.denomination, 10)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    });
+    total.textContent = `₹${amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+  counts.forEach((input) => input.addEventListener("input", updateTotal));
+  updateTotal();
+})();
+</script>
+{% endblock %}

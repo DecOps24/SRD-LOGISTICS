@@ -186,6 +186,79 @@ h2{font-size:clamp(1.45rem,2vw,1.9rem);font-weight:780}
 .metric strong{display:block;margin-top:6px;color:var(--ink);font-size:30px;font-weight:780;letter-spacing:-.055em;line-height:1.15}
 .metric-note{display:block;margin-top:8px;color:#99a1af;font-size:11px}
 .metric-financial strong{color:var(--orange-dark);font-size:24px}
+.accounts-period-panel{padding:18px}
+.accounts-period-panel h3{margin:0 0 12px;color:#27364a;font-size:16px;font-weight:850}
+.accounts-kpi-list{display:grid;gap:0}
+.accounts-kpi-list>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(38,53,72,.07);font-size:12px}
+.accounts-kpi-list>div:last-child{border-bottom:0}
+.accounts-kpi-list span{color:#697487;font-weight:650}
+.accounts-kpi-list strong{color:#253246;font-weight:800;text-align:right}
+.accounts-kpi-list .accounts-profit{margin-top:4px;padding-top:12px;border-top:1px solid rgba(38,53,72,.13);border-bottom:0}
+.accounts-kpi-list .accounts-profit strong{color:var(--orange-dark);font-size:14px}
+.journal-form-panel{max-width:1100px}
+.journal-line{padding:10px;border:1px solid rgba(38,53,72,.08);border-radius:10px;background:rgba(248,249,251,.72)}
+.cashbook-heading{margin-bottom:13px}
+.cashbook-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:18px;padding:14px;border:1px solid rgba(38,53,72,.08);border-radius:15px;background:rgba(255,255,255,.84);box-shadow:0 10px 26px rgba(37,49,66,.045)}
+.cashbook-date-filter{display:flex;align-items:flex-end;gap:8px;flex:0 0 auto;margin:0;padding:0;border:0;background:transparent}
+.cashbook-date-field{width:205px}
+.cashbook-date-filter .form-label{margin:0 0 5px;color:#7e8999;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.cashbook-date-filter .form-control,.cashbook-date-filter .btn{min-height:42px}
+.cashbook-date-filter .btn{white-space:nowrap}
+.cashbook-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:nowrap}
+.cashbook-actions .btn{min-height:42px;white-space:nowrap}
+.cashbook-add-button{display:inline-flex;align-items:center;font-weight:800}
+.cashbook-positive{color:#16834f!important}
+.cashbook-negative{color:#d64e35!important}
+.cashbook-report-toolbar{margin-bottom:14px}
+.cashbook-report-summary{position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.72);border-radius:20px;background:linear-gradient(135deg,rgba(255,255,255,.78),rgba(247,249,253,.66));box-shadow:0 20px 48px rgba(34,46,65,.12),inset 0 1px 0 rgba(255,255,255,.95);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.cashbook-report-summary>.card-body{padding:16px 18px 19px}
+.cashbook-report-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 19px;border:0;border-bottom:1px solid rgba(255,255,255,.76);background:linear-gradient(100deg,rgba(255,255,255,.76),rgba(237,242,250,.56))}
+.cashbook-report-summary-heading h5{color:#27364a;font-size:15px;font-weight:850}
+.cashbook-report-summary-heading>span{padding:5px 10px;border:1px solid rgba(38,53,72,.08);border-radius:999px;background:#fff;color:#7b8797;font-size:10px;font-weight:800;letter-spacing:.06em}
+.cashbook-report-kpi{--report-accent:#506782;--report-tint:#edf2f8;position:relative;isolation:isolate;min-height:102px;overflow:hidden;border:1px solid rgba(255,255,255,.86);border-radius:16px;background:linear-gradient(145deg,rgba(255,255,255,.94),var(--report-tint));box-shadow:0 9px 16px rgba(32,44,62,.09),0 2px 4px rgba(32,44,62,.04),inset 0 1px 0 rgba(255,255,255,.98);transform:perspective(900px) translateZ(0);transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease}
+.cashbook-report-kpi:before{position:absolute;z-index:-1;top:0;left:14px;right:14px;height:3px;border-radius:0 0 4px 4px;background:linear-gradient(90deg,var(--report-accent),rgba(255,255,255,.55));content:""}
+.cashbook-report-kpi:after{position:absolute;z-index:-1;top:-44px;right:-34px;width:118px;height:118px;border-radius:50%;background:radial-gradient(circle at 35% 35%,rgba(255,255,255,.92),var(--report-tint) 68%,transparent 70%);opacity:.86;content:""}
+.cashbook-report-kpi:hover{z-index:2;border-color:rgba(48,63,84,.16);box-shadow:0 18px 30px rgba(32,44,62,.14),0 4px 8px rgba(32,44,62,.06),inset 0 1px 0 rgba(255,255,255,.98);transform:perspective(900px) translateY(-4px) rotateX(1deg)}
+.cashbook-report-kpi>.card-body{position:relative;z-index:1;display:flex;align-items:center;gap:12px;padding:16px}
+.cashbook-report-kpi-icon{display:grid;width:40px;height:40px;place-items:center;border:1px solid rgba(255,255,255,.82);border-radius:13px;background:linear-gradient(145deg,#fff,var(--report-tint));box-shadow:0 5px 11px rgba(35,47,65,.1),inset 0 1px 0 #fff;color:var(--report-accent);font-size:19px;font-weight:850}
+.cashbook-report-kpi-content{position:relative;z-index:1;display:grid;gap:7px;min-width:0}
+.cashbook-report-kpi-content>span:first-child{color:#758195;font-size:9px;font-weight:850;letter-spacing:.085em;text-transform:uppercase}
+.cashbook-report-kpi strong{display:block;color:#202c3d;font-size:clamp(18px,1.8vw,23px);font-weight:900;letter-spacing:-.045em;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cashbook-report-kpi-status{justify-self:start;margin-top:-2px;padding:3px 7px;border:1px solid rgba(198,133,30,.16);border-radius:999px;background:rgba(255,247,224,.9);color:#9e6d13;font-size:9px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.cashbook-kpi-opening{--report-accent:#546d91;--report-tint:#edf2f9}
+.cashbook-kpi-receipts{--report-accent:#16834f;--report-tint:#e9f7ef}
+.cashbook-kpi-receipts strong{color:#16834f}
+.cashbook-kpi-expenses{--report-accent:#d45139;--report-tint:#fff0eb}
+.cashbook-kpi-expenses strong{color:#c84934}
+.cashbook-kpi-expected{--report-accent:#405fba;--report-tint:#edf1ff}
+.cashbook-kpi-inhand{--report-accent:#7855b4;--report-tint:#f3edfc}
+.cashbook-kpi-variance{--report-accent:#cd4c35;--report-tint:#fff0eb}
+.cashbook-kpi-variance strong{color:#bf412d}
+.cashbook-kpi-balanced{--report-accent:#16834f;--report-tint:#eaf7ef}
+.cashbook-kpi-balanced strong{color:#16834f}
+.cashbook-kpi-pending{--report-accent:#b88325;--report-tint:#fff7e5}
+.cash-count-panel,.cash-transactions-panel{padding:18px}
+.cash-count-panel .section-heading,.cash-transactions-panel .section-heading{align-items:center;margin-bottom:14px}
+.cash-denomination-table{font-size:12px}
+.cash-denomination-table .form-control{width:100%;min-width:76px;min-height:36px;padding:5px 8px;text-align:right}
+.cash-denomination-table>:not(caption)>*>*{padding:8px}
+.cash-denomination-table tfoot th{border-top:1px solid rgba(38,53,72,.12);color:#253246;font-size:12px}
+.cashbook-entry-table>:not(caption)>*>*{padding:12px 9px}
+.cashbook-entry-table td{font-size:12px}
+.cash-flow-tag{display:inline-flex;padding:4px 8px;border-radius:999px;font-size:10px;font-weight:850;letter-spacing:.05em;text-transform:uppercase}
+.cash-flow-receipt{background:#e5f7ed;color:#19794b}
+.cash-flow-payment{background:#fff0eb;color:#cc4f38}
+.cashbook-empty-state{height:250px;text-align:center!important;vertical-align:middle}
+.cashbook-empty-state>*{display:block;margin-left:auto;margin-right:auto}
+.cashbook-empty-state>span{display:grid;width:42px;height:42px;margin-bottom:10px;place-items:center;border-radius:50%;background:#fff0e8;color:var(--orange-dark);font-size:20px;font-weight:900}
+.cashbook-empty-state>strong{color:#344256;font-size:14px}
+.cashbook-empty-state>small{margin-top:4px;color:#8e97a5}
+.cashbook-empty-state>.btn{display:inline-block}
+.cashbook-entry-form{max-width:920px;padding:22px}
+.employee-expense-form-panel,.employee-expense-history-panel{padding:18px}
+.employee-expense-form-panel{border-color:rgba(38,53,72,.09);background:linear-gradient(145deg,rgba(255,255,255,.97),rgba(250,251,253,.92))}
+.employee-expense-form-panel .form-control{min-height:44px}
+.employee-expense-history-panel .table>:not(caption)>*>*{padding:11px 10px}
 .section-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}
 .section-heading h5{margin:0}
 .section-link{font-size:12px;font-weight:700;text-decoration:none}
@@ -208,6 +281,14 @@ h2{font-size:clamp(1.45rem,2vw,1.9rem);font-weight:780}
 .alert-row:last-child{border:0}
 .alert-panel{border-color:rgba(242,94,58,.12);background:linear-gradient(145deg,rgba(255,255,255,.84),rgba(255,244,238,.78))}
 .form-panel{max-width:950px}
+.invoice-upload-panel,.import-history-panel{max-width:950px}
+.invoice-upload-panel{padding:20px}
+.invoice-upload-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:14px}
+.invoice-upload-form .form-label{margin-bottom:7px;color:#344256;font-size:13px;font-weight:800}
+.invoice-upload-form .btn{min-width:170px;min-height:42px;font-weight:800}
+.import-history-panel{padding:16px 20px}
+.import-history-panel>summary{cursor:pointer;color:#344256;font-size:14px;font-weight:800;list-style-position:inside}
+.import-history-panel[open]>summary{padding-bottom:12px;border-bottom:1px solid var(--line);color:var(--orange-dark)}
 .form-control,.form-select{
   min-height:42px;
   border:1px solid rgba(38,53,72,.13);
@@ -426,7 +507,27 @@ a:hover{color:#b9340b}
   .metric{min-height:135px;padding:16px}
   .metric strong{font-size:26px}
   .page-heading{align-items:flex-start!important;flex-direction:column}
+  .invoice-upload-form{grid-template-columns:1fr}
+  .invoice-upload-form .btn{width:100%}
+  .cashbook-toolbar{align-items:stretch;flex-direction:column}
+  .cashbook-date-filter{width:100%}
+  .cashbook-date-field{flex:1}
+  .cashbook-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .cashbook-actions .btn{justify-content:center;padding-right:8px;padding-left:8px;font-size:12px}
+  .cash-count-panel,.cash-transactions-panel{padding:14px}
   .login-card{padding:30px 24px}
+}
+@media(max-width:1100px){
+  .cashbook-toolbar{align-items:stretch;flex-direction:column}
+  .cashbook-date-filter{width:100%}
+  .cashbook-date-field{flex:1}
+  .cashbook-actions{justify-content:flex-start}
+}
+@media(max-width:575.98px){
+  .cashbook-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cashbook-actions .cashbook-add-button{grid-column:1/-1}
+  .cashbook-date-field{width:auto;min-width:0}
+  .cashbook-date-filter .form-control{min-width:0}
 }
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}

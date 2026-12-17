@@ -1,0 +1,82 @@
+{% extends "erp/base.html" %}{% block title %}Accounts & KPIs | SRD Logistics{% endblock %}{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end">
+  <div><div class="page-eyebrow">Admin workspace</div><h2 class="mb-1">Accounts & KPIs</h2><p class="text-secondary mb-0">Daily, monthly, and yearly financial summaries.</p></div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="{% url 'account_add' %}">＋ Account</a>
+    <a class="btn btn-primary" href="{% url 'journal_add' %}">＋ Journal Entry</a>
+  </div>
+</div>
+<div class="alert alert-light border mt-3 mb-3">Sales invoice subtotals and other posted income are counted as revenue; ledger profit subtracts posted expense accounts. Sales invoices post automatically. Cash Book receipts and payments are shown separately and are not reconciled to ledger accounts.</div>
+
+<div class="row g-3 mb-4">
+  {% for period in summaries %}
+  <div class="col-xl-4">
+    <section class="panel accounts-period-panel h-100">
+      <h3>{{ period.label }}</h3>
+      <div class="accounts-kpi-list">
+        <div><span>Sales invoiced</span><strong>₹{{ period.invoice_total|floatformat:2 }}</strong></div>
+        <div><span>Cash received</span><strong>₹{{ period.cash_received|floatformat:2 }}</strong></div>
+        <div><span>Cash paid</span><strong>₹{{ period.cash_paid|floatformat:2 }}</strong></div>
+        <div><span>Ledger income</span><strong>₹{{ period.ledger_income|floatformat:2 }}</strong></div>
+        <div><span>Ledger expenses</span><strong>₹{{ period.ledger_expenses|floatformat:2 }}</strong></div>
+        <div class="accounts-profit"><span>Ledger profit</span><strong>₹{{ period.ledger_profit|floatformat:2 }}</strong></div>
+      </div>
+    </section>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-3">
+  <div class="col-xl-7">
+    <section class="panel h-100">
+      <div class="section-heading">
+        <h5>Chart of Accounts <span class="badge text-bg-light">{{ active_account_count }} active</span></h5>
+        <a class="section-link" href="{% url 'account_add' %}">Add account →</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead><tr><th>Code</th><th>Account</th><th>Type</th><th>Balance</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for account in accounts %}
+            <tr>
+              <td><strong>{{ account.code }}</strong></td>
+              <td>{{ account.name }}</td>
+              <td>{{ account.get_account_type_display }}</td>
+              <td>₹{{ account.balance_amount|floatformat:2 }} {{ account.balance_side }}</td>
+              <td>{% if account.is_active %}<span class="badge text-bg-success">Active</span>{% else %}<span class="badge text-bg-secondary">Inactive</span>{% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="text-center text-secondary">No accounts yet. Add an account to begin.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <div class="col-xl-5">
+    <section class="panel h-100">
+      <div class="section-heading">
+        <h5>Recent Posted Journals <span class="badge text-bg-light">{{ posted_journals }}</span></h5>
+        <a class="section-link" href="{% url 'journal_add' %}">New journal →</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead><tr><th>Date / Entry</th><th>Narration</th><th>Debit</th><th>Credit</th></tr></thead>
+          <tbody>
+            {% for journal in recent_journals %}
+            <tr>
+              <td><strong>{{ journal.entry_no }}</strong><div class="small text-secondary">{{ journal.entry_date|date:"d M Y" }}</div></td>
+              <td>{{ journal.narration }}</td>
+              <td>₹{{ journal.total_debit|floatformat:2 }}</td>
+              <td>₹{{ journal.total_credit|floatformat:2 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-center text-secondary">No journals posted yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

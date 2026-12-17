@@ -1,7 +1,7 @@
 {% extends "erp/base.html" %}{% block title %}Employee Portal | SRD Logistics{% endblock %}{% block content %}
 <div class="page-heading d-flex justify-content-between align-items-end">
   <div><div class="page-eyebrow">Employee workspace</div><h2 class="mb-1">Welcome, {{ request.user.username }}</h2><p class="text-secondary mb-0">Keep every receipt and delivery moving forward.</p></div>
-  <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'goods_receipt_add' %}">＋ GR Entry</a><a class="btn btn-outline-primary" href="{% url 'bill_create' %}">＋ Enter Bill</a><a class="btn btn-primary" href="{% url 'lr_entry' %}">＋ LR Entry</a></div>
+  <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="{% url 'goods_receipt_add' %}">＋ GR Entry</a><a class="btn btn-outline-primary" href="{% url 'bill_create' %}">＋ Enter Bill</a><a class="btn btn-outline-primary" href="{% url 'employee_expenses' %}">＋ Daily Expense</a><a class="btn btn-primary" href="{% url 'lr_entry' %}">＋ LR Entry</a></div>
 </div>
 <div class="row g-3 mb-4">
   <div class="col-sm-6 col-xl-4"><div class="metric"><span class="metric-icon">▣</span><span class="metric-label">Total consignments</span><strong>{{ consignment_count }}</strong><span class="metric-note">All recorded shipments</span></div></div>

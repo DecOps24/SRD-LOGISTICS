@@ -47,14 +47,16 @@ python manage.py runserver
 2. Create Customers. Use unique customer codes.
 3. Create Destinations and their billing codes, then add active branches in **Branch Master**.
 4. Create Rate Master rows for each customer + destination + billing type.
-5. Upload the daily booking invoice report from **Import Invoices**. Uploads are stored as dated batches and do not create LRs.
+5. Upload the daily booking invoice report from **Import Invoices**. Any signed-in employee or staff administrator can upload; batches are retained by date and do not create LRs.
 6. Record received goods from **GR Entry** and review them in **GR Register**.
 7. Open **LR Entry**, type an LR number from an uploaded invoice, review the auto-filled data, select its GR, and save. The latest upload is used when an LR number appears in more than one batch. Track or update saved LRs in **LR Status**.
 8. Enter bills, then print them from **My Bills** or **Bills**.
-9. Enter cash book and TDS transactions.
+9. In **Cash Book**, enter daily cash receipts and expenses with a narration, then count the cash in hand by denomination. The opening balance carries from the prior day's cash count; use **View reports** or **Download daily PDF** for date-wise reports.
+10. Enter TDS transactions.
+11. Use **Accounts & KPIs** for daily, monthly, and yearly invoice, receipt, cash-payment, ledger expense, and ledger profit summaries. Add expense and adjustment journals as balanced debit/credit entries.
 
 ## Employee portal and access
-Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. Staff administrators create employee accounts through **User Management** and review per-user bill, LR, GR, cash-book, and invoice-upload totals in **User Reports**. Both employees and staff can create and review Goods Receipts with crossing number, G.R date, arrived date, godown number, vehicle number, token number, and transport; enter Lorry Receipts; and update LR statuses. Staff upload daily invoice reports before LR entry. **LR Entry** accepts an uploaded LR number and fills available invoice details from the latest matching upload; the user selects its GR and reviews the details before saving. LR Entry records LR number, book date, GR-linked consignor/consignee, articles, actual and charged weight, goods value, packing, freight, invoice total, origin, and paid / To Pay status. Selecting a GR fills its date, arrival, godown, vehicle, and transporter details and shows aggregate LR, article, weight, and freight totals for that GR. Consignor and consignee lookups support the search icon and F1 shortcut. Destination, branches, driver, delivery, remarks, and document attachment remain available under Additional Information. **Edit LR** from LR Status opens the detailed LR record form with bill dates, freight charges, discount totals, payment status, and attachments; printable invoices are still created separately from **Enter Bill**, where bill lines can be linked to LRs. LR attachments are downloaded through an authenticated route. The LR workflow reuses the consignment register and stores LR numbers in its existing AWB number field. Status labels are Booked, In Transit, Arrived, Out for delivery, Delivered, On Hold, and Returned. Employees can also view customers and destinations, and enter and print bills. New bills always use today's server-local date; employees cannot submit a different invoice date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Rate configuration, imports, cash book, TDS, reports, branch management, and Django administration remain limited to staff accounts. Staff accounts continue to use the admin workspace.
+Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. Staff administrators create employee accounts through **User Management** and review per-user activity in **User Reports**. Both employees and staff can enter Goods Receipts and Lorry Receipts, update LR statuses, and upload invoice reports. Employees can record company-cash expenses in **Daily Expenses**; those payments are attributed to the employee and appear in the staff **Cash Book** and daily reports. **LR Entry** accepts an uploaded LR number and fills available details from its latest matching upload; the user selects a GR and reviews the compact entry form before saving. **Edit LR** from LR Status opens the detailed LR record form; printable invoices are created separately from **Enter Bill**. New bills use today's server-local date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Cashbook balances/reports, receipt entry, TDS, Accounts & KPIs, rate configuration, branch management, and Django administration remain limited to staff accounts.
 
 Bill line amounts are calculated as quantity × rate and rounded to two decimal places. Enter the tax amount explicitly; the ERP does not infer a GST rate or tax split.
 
@@ -80,15 +82,15 @@ Destination names that are not in Destination Master are still retained in the u
 - Article: article count × article rate + configured GC + other fixed charge.
 - Weight: charged weight × weight rate + FOV percentage of invoice value + configured GC + other fixed charge.
 
-The FOV/GC calculation is an initial configurable assumption. Confirm the real SRD Logistics tariff rules before production use. LR freight and discount calculations are implemented; configurable tax rules, rate approvals, and the accounting invoice-posting workflow still need business rules.
+The FOV/GC calculation is an initial configurable assumption. Confirm the real SRD Logistics tariff rules before production use. Sales invoices post to the ledger as receivables, sales income, and tax payable. The Accounts & KPIs page shows invoice totals and cash-book receipts/payments separately; ledger profit is posted income minus posted expense accounts. Enter expenses and adjustments through balanced journal entries. Cash-book receipts/payments are not automatically reconciled to customer or bank ledger accounts.
 
 ## 7. Important scope and production notes
 This is **Version 0.1 – runnable foundation**, not a finished audited accounting ERP. The following require business samples/rules and should be completed before production:
 - Exact company-software import mapping/API integration. This project currently imports CSV/XLSX; it cannot connect to an unknown vendor system without its export format/API credentials.
 - Customer-specific automatic rate precedence, manual overrides and approval workflow.
-- Billing schedule and tax invoice PDF generation and invoice posting.
-- Full double-entry accounting, chart-of-accounts mapping, customer/vendor ledgers and TDS accounting journals.
-- Cash book opening balance, running balance and exact existing layout.
+- Credit-note/reversal workflow, invoice approval, and jurisdiction-specific tax invoice compliance.
+- Customer/vendor subledgers, accounts-receivable settlement, cash-book-to-ledger reconciliation, opening balances, and TDS journals.
+- Cashbook-to-bank/ledger reconciliation, cash-count variance approval/audit trail, and the exact existing paper layout.
 - Stock movement audit trail, delivery proof and scheduled notifications. The dashboard currently flags 48-hour pending consignments when loaded; background email/SMS notifications need a task queue and credentials.
 - Fine-grained roles, audit logs, backups, deployment hardening, HTTPS, monitoring and restore testing.
 - Automated tests, financial reconciliation and GST/TDS review by your accountant.
@@ -106,4 +108,4 @@ DJANGO_ALLOWED_HOSTS=your-domain.com
 For production, configure HTTPS, secure cookies, static file serving, database backups and a proper secrets manager. Do not commit `.env` to source control.
 
 ## 9. Next development step
-Share a masked sample company invoice export, the existing cash book format, and examples of article/weight tariffs including FOV and GC. Those are needed to implement exact import mapping, invoice generation and accounting automation safely.
+Review the chart of accounts, system sales/tax accounts, expense-account setup, opening balances, and cash-book reconciliation with your accountant before using the ledger for statutory reporting. Share a masked cash book sample and article/weight tariffs including FOV and GC to refine the remaining workflows.
