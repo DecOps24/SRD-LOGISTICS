@@ -1,0 +1,197 @@
+{% extends "erp/base.html" %}
+{% block title %}Salary & Payroll | SRD Logistics{% endblock %}
+{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end flex-wrap gap-3">
+  <div>
+    <div class="page-eyebrow">Admin workspace</div>
+    <h2 class="mb-1">Salary & Payroll</h2>
+    <p class="text-secondary mb-0">Manage employee rates, monthly payroll, and recorded salary payments.</p>
+  </div>
+  <a class="btn btn-outline-primary" href="{% url 'payroll_employee_add' %}">＋ Add employee</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6">
+    <section class="metric payroll-metric">
+      <span class="metric-label">Active payroll employees</span>
+      <strong>{{ active_employee_count }}</strong>
+      <span class="metric-note">Monthly and daily-wage profiles</span>
+    </section>
+  </div>
+  <div class="col-md-6">
+    <section class="metric payroll-metric">
+      <span class="metric-label">Unlinked CRM accounts</span>
+      <strong>{{ available_users|length }}</strong>
+      <span class="metric-note">Available to link to a payroll profile</span>
+    </section>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-12">
+    <section class="panel h-100">
+      <div class="section-heading">
+        <h5>CRM accounts available to link</h5>
+        <a class="section-link" href="{% url 'user_management' %}">User Management →</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead><tr><th>Username</th><th>Account status</th><th></th></tr></thead>
+          <tbody>
+            {% for account in available_users %}
+            <tr>
+              <td><strong>{{ account.username }}</strong></td>
+              <td><span class="badge text-bg-success">Active</span></td>
+              <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'payroll_employee_add' %}?linked_user={{ account.pk }}">Add to payroll</a></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="text-center text-secondary py-4">All active CRM employee accounts are linked.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="panel mb-4">
+  <div class="section-heading">
+    <h5>Salary balances</h5>
+    <strong>Total due &#8377;{{ salary_due|floatformat:2 }}</strong>
+  </div>
+  <form id="salary-paid" method="post" action="{% url 'salary_paid' %}" class="d-flex gap-2 flex-wrap mb-2">
+    {% csrf_token %}
+    <label>Payment method
+      <select class="form-select" name="method" required>
+        <option value="">Select method</option>
+        <option value="cash" {% if request.session.salary_method == "cash" %}selected{% endif %}>Cash</option>
+        <option value="bank" {% if request.session.salary_method == "bank" %}selected{% endif %}>Bank transfer</option>
+      </select>
+    </label>
+    <label>Payment account
+      <select class="form-select" name="payment_account" required>
+        <option value="">Select account</option>
+        {% for account in salary_accounts %}
+        <option value="{{ account.pk }}" {% if request.session.salary_account == account.pk %}selected{% endif %}>{{ account.code }} &middot; {{ account.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </form>
+  <p class="small text-secondary">Paid records the remaining amount for that month using the account above. It does not transfer money.</p>
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>Employee</th><th>Earned</th><th>Paid</th><th>Balance due</th><th>Record salary</th><th>Last payment</th></tr></thead>
+      <tbody>
+        {% for employee in employees %}
+        <tr>
+          <td>{{ employee.name }} <small class="text-secondary">{{ employee.employee_code }}</small></td>
+          <td>&#8377;{{ employee.earned|floatformat:2 }}</td>
+          <td>&#8377;{{ employee.paid|floatformat:2 }}</td>
+          <td><strong>&#8377;{{ employee.balance|floatformat:2 }}</strong></td>
+          <td>
+            {% for line in employee.open_lines %}
+            <div class="text-nowrap mb-1">
+              <button form="salary-paid" type="submit" name="salary" value="{{ line.id|stringformat:'d' }}:{{ line.version|default:0|stringformat:'d' }}:{{ line.due|floatformat:'2u' }}" class="btn btn-success btn-sm">Paid</button>
+              <a href="{% url 'payroll_run_detail' line.run_id %}">{{ line.run__period_start|date:"M Y" }}</a>
+              &#8377;{{ line.due|floatformat:2 }}
+              <a href="{% url 'payroll_payment_add' line.run_id line.id %}">Partial</a>
+            </div>
+            {% empty %}{% if employee.earned %}Paid in full{% else %}No posted salary{% endif %}{% endfor %}
+          </td>
+          <td>
+            {% with payment=employee.last_salary_payment %}
+            {% if payment %}
+              &#8377;{{ payment.amount|floatformat:2 }} &middot; {{ payment.line.run.period_start|date:"M Y" }}
+              <div class="small text-secondary">{{ payment.created_at|date:"d M Y, h:i:s A" }} IST &middot; {{ payment.created_by.username }}</div>
+              {% include "erp/salary_edit.html" %}
+            {% else %}&mdash;{% endif %}
+            {% endwith %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6">No employees yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mb-4">
+  <div class="section-heading">
+    <h5>Employee payroll roster <span class="badge text-bg-light">{{ employees|length }}</span></h5>
+    <a class="section-link" href="{% url 'payroll_employee_add' %}">Add worker without login →</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Employee</th><th>CRM account</th><th>Pay basis</th><th>Monthly rate</th><th>Daily rate</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for employee in employees %}
+        <tr>
+          <td><strong>{{ employee.name }}</strong><div class="small text-secondary">{{ employee.employee_code }}{% if employee.designation %} · {{ employee.designation }}{% endif %}</div></td>
+          <td>{% if employee.linked_user %}{{ employee.linked_user.username }}{% else %}<span class="text-secondary">No login</span>{% endif %}</td>
+          <td>{{ employee.get_pay_basis_display }}</td>
+          <td>{% if employee.pay_basis == "monthly" %}₹{{ employee.monthly_salary|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td>{% if employee.pay_basis == "daily" %}₹{{ employee.daily_rate|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td>{% if employee.is_active %}<span class="badge text-bg-success">Active</span>{% else %}<span class="badge text-bg-secondary">Inactive</span>{% endif %}</td>
+          <td class="text-end"><a class="btn btn-sm btn-light" href="{% url 'payroll_employee_edit' employee.pk %}">Edit</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">Add payroll employees or link existing CRM users to get started.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="section-heading">
+    <h5>Payroll history</h5>
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'payroll_run_create' %}">New payroll</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Period</th><th>Status</th><th>Payroll total</th><th>Paid</th><th>Balance</th><th></th></tr></thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td><strong>{{ run.period_start|date:"F Y" }}</strong><div class="small text-secondary">{{ run.lines.count }} employee line(s)</div></td>
+          <td>{% if run.status == "posted" %}<span class="badge text-bg-success">Posted</span>{% else %}<span class="badge text-bg-warning">Draft</span>{% endif %}</td>
+          <td>₹{{ run.payroll_total|floatformat:2 }}</td>
+          <td>₹{{ run.paid_total|floatformat:2 }}</td>
+          <td>₹{{ run.outstanding_total|floatformat:2 }}</td>
+          <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{% url 'payroll_run_detail' run.pk %}">View run</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-secondary py-4">No payroll runs yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel mt-4">
+  <div class="section-heading">
+    <h5>Recent salary payments</h5>
+    <a class="section-link" href="{% url 'payroll_payment_history' %}">Open payment register →</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Paid on</th><th>Employee</th><th>Payroll period</th><th>Amount</th><th>Method / account</th><th>Reference</th></tr></thead>
+      <tbody>
+        {% for payment in recent_payments %}
+        <tr>
+          <td><strong>{{ payment.payment_date|date:"d M Y" }}</strong><div class="small text-secondary">{{ payment.payment_no }}</div></td>
+          <td>{{ payment.line.employee_name }}<div class="small text-secondary">{{ payment.line.employee_code }}</div></td>
+          <td><a href="{% url 'payroll_run_detail' payment.line.run_id %}">{{ payment.line.run.period_start|date:"F Y" }}</a></td>
+          <td><strong>₹{{ payment.amount|floatformat:2 }}</strong></td>
+          <td>{{ payment.get_method_display }}<div class="small text-secondary">{{ payment.payment_account.name }}</div></td>
+          <td>{{ payment.reference|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-secondary py-4">Salary payments will appear here after they are recorded.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

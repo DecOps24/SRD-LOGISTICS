@@ -1,0 +1,71 @@
+{% extends "erp/base.html" %}
+{% block title %}Salary Payment Register | SRD Logistics{% endblock %}
+{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end flex-wrap gap-3">
+  <div>
+    <div class="page-eyebrow">Salary & Payroll</div>
+    <h2 class="mb-1">Salary payment register</h2>
+    <p class="text-secondary mb-0">A transaction-by-transaction record of salary payments.</p>
+  </div>
+  <a class="btn btn-light" href="{% url 'payroll' %}">← Payroll dashboard</a>
+</div>
+
+<section class="panel mb-4">
+  <form method="get" class="row g-3 align-items-end">
+    {% for field in form %}
+    <div class="{% if field.name == 'search' %}col-lg-4{% else %}col-sm-6 col-lg-2{% endif %}">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {{ field.errors }}
+    </div>
+    {% endfor %}
+    <div class="col-sm-6 col-lg-2 d-flex gap-2">
+      <button class="btn btn-primary">Filter</button>
+      <a class="btn btn-light" href="{% url 'payroll_payment_history' %}">Reset</a>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="section-heading flex-wrap">
+    <h5>Payment transactions <span class="badge text-bg-light">{{ page_obj.paginator.count }}</span></h5>
+    <div class="text-secondary small">Filtered total: <strong class="text-dark">₹{{ total_paid|floatformat:2 }}</strong></div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle payroll-lines-table">
+      <thead><tr><th>Payment date</th><th>Employee</th><th>Payroll period</th><th>Payment no. / journal</th><th>Amount</th><th>Method / account</th><th>Reference</th><th>Recorded by</th></tr></thead>
+      <tbody>
+        {% for payment in page_obj %}
+        <tr>
+          <td><strong>{{ payment.payment_date|date:"d M Y" }}</strong><div class="small text-secondary">Recorded {{ payment.created_at|date:"d M Y, h:i:s A" }} IST</div></td>
+          <td>{{ payment.line.employee_name }}<div class="small text-secondary">{{ payment.line.employee_code }}</div></td>
+          <td><a href="{% url 'payroll_run_detail' payment.line.run_id %}">{{ payment.line.run.period_start|date:"F Y" }}</a></td>
+          <td><strong>{{ payment.payment_no }}</strong><div class="small text-secondary">{{ payment.journal_entry.entry_no }}</div>
+            {% if payment.amount < 0 %}Reversal{% elif payment.reversed %}Reversed{% else %}{% include "erp/salary_edit.html" %}{% endif %}
+          </td>
+          <td><strong>₹{{ payment.amount|floatformat:2 }}</strong></td>
+          <td>{{ payment.get_method_display }}<div class="small text-secondary">{{ payment.payment_account.name }}</div></td>
+          <td>{{ payment.reference|default:"—" }}{% if payment.cashbook_entry %}<div class="small text-secondary">Cashbook: {{ payment.cashbook_entry.voucher_no }}</div>{% endif %}</td>
+          <td>{{ payment.created_by.username|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="text-center text-secondary py-4">No salary payments match these filters.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_obj.has_other_pages %}
+  <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="Salary payment pages">
+    <span class="small text-secondary">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+    <div class="d-flex gap-2">
+      {% if page_obj.has_previous %}
+        <a class="btn btn-sm btn-outline-primary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      {% if page_obj.has_next %}
+        <a class="btn btn-sm btn-outline-primary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </div>
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

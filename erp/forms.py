@@ -1,10 +1,13 @@
+import calendar
+from datetime import date
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
+from django.core.validators import MaxValueValidator, MinValueValidator
 from decimal import Decimal
 from django.utils import timezone
 import re
-from .models import Account, Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice, JournalEntry
+from .models import Account, Branch, Customer, Destination, Employee, GoodsReceipt, ImportedInvoice, JournalEntry, PayrollLine, PayrollPayment, PayrollRun, RateMaster, Consignment, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice
 class StyledModelForm(forms.ModelForm):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
@@ -30,6 +33,219 @@ class StaffUserCreationForm(UserCreationForm):
         self.fields["username"].help_text=""
         for field in self.fields.values():
             field.widget.attrs["class"]="form-control"
+
+class PayrollEmployeeForm(StyledModelForm):
+    class Meta:
+        model = Employee
+        fields = [
+            "employee_code", "name", "linked_user", "phone", "designation",
+            "pay_basis", "monthly_salary", "daily_rate", "joined_on", "is_active",
+        ]
+        labels = {
+            "employee_code": "Employee code",
+            "name": "Employee name",
+            "linked_user": "CRM login (optional)",
+            "pay_basis": "Pay basis",
+            "monthly_salary": "Monthly salary (₹)",
+            "daily_rate": "Daily rate (₹)",
+            "joined_on": "Date joined",
+        }
+        widgets = {
+            "joined_on": forms.DateInput(attrs={"type": "date"}),
+            "monthly_salary": forms.NumberInput(attrs={"min": "0", "step": "0.01"}),
+            "daily_rate": forms.NumberInput(attrs={"min": "0", "step": "0.01"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        linked_employees = Employee.objects.exclude(linked_user__isnull=True)
+        if self.instance.pk:
+            linked_employees = linked_employees.exclude(pk=self.instance.pk)
+        linked_user_ids = linked_employees.values_list("linked_user_id", flat=True)
+        user_model = get_user_model()
+        available_users = user_model.objects.filter(
+            is_active=True,
+            is_staff=False,
+            is_superuser=False,
+        ).exclude(pk__in=linked_user_ids)
+        if self.instance.linked_user_id:
+            available_users = available_users | user_model.objects.filter(
+                pk=self.instance.linked_user_id
+            )
+        self.fields["linked_user"].queryset = available_users.order_by("username")
+        self.fields["linked_user"].required = False
+        self.fields["linked_user"].empty_label = "Worker without a CRM login"
+        self.fields["monthly_salary"].min_value = Decimal("0")
+        self.fields["daily_rate"].min_value = Decimal("0")
+        self.fields["joined_on"].required = False
+
+    def clean(self):
+        cleaned_data = super().clean()
+        pay_basis = cleaned_data.get("pay_basis")
+        monthly_salary = cleaned_data.get("monthly_salary") or Decimal("0")
+        daily_rate = cleaned_data.get("daily_rate") or Decimal("0")
+        if monthly_salary < 0:
+            self.add_error("monthly_salary", "Salary cannot be negative.")
+        elif pay_basis == Employee.MONTHLY and monthly_salary == 0:
+            self.add_error("monthly_salary", "Enter a monthly salary greater than zero.")
+        if daily_rate < 0:
+            self.add_error("daily_rate", "Daily rate cannot be negative.")
+        elif pay_basis == Employee.DAILY and daily_rate == 0:
+            self.add_error("daily_rate", "Enter a daily rate greater than zero.")
+        return cleaned_data
+
+
+class PayrollRunForm(forms.Form):
+    month = forms.ChoiceField(
+        choices=[(str(month), calendar.month_name[month]) for month in range(1, 13)],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    year = forms.IntegerField(
+        min_value=2000,
+        max_value=timezone.localdate().year + 1,
+        widget=forms.NumberInput(attrs={"class": "form-control", "min": "2000"}),
+    )
+    expense_account = forms.ModelChoiceField(
+        queryset=Account.objects.filter(
+            is_active=True,
+            account_type=Account.EXPENSE,
+        ).order_by("code"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+        label="Salary expense account",
+    )
+    payable_account = forms.ModelChoiceField(
+        queryset=Account.objects.filter(
+            is_active=True,
+            account_type=Account.LIABILITY,
+        ).order_by("code"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+        label="Salary payable account",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        today = timezone.localdate()
+        self.fields["month"].initial = str(today.month)
+        self.fields["year"].initial = today.year
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if "month" in cleaned_data and "year" in cleaned_data:
+            period_start = date(cleaned_data["year"], int(cleaned_data["month"]), 1)
+            if PayrollRun.objects.filter(period_start=period_start).exists():
+                raise forms.ValidationError(
+                    "A payroll run already exists for this month."
+                )
+            cleaned_data["period_start"] = period_start
+        return cleaned_data
+
+
+class PayrollLineForm(StyledModelForm):
+    class Meta:
+        model = PayrollLine
+        fields = ["days_worked", "include_in_payroll"]
+        labels = {
+            "days_worked": "Payable days",
+            "include_in_payroll": "Include this employee",
+        }
+        widgets = {
+            "days_worked": forms.NumberInput(
+                attrs={"class": "form-control", "min": "0", "step": "0.5"}
+            ),
+            "include_in_payroll": forms.CheckboxInput(
+                attrs={"class": "form-check-input"}
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        run = kwargs.pop("run")
+        super().__init__(*args, **kwargs)
+        days_in_month = calendar.monthrange(
+            run.period_start.year, run.period_start.month
+        )[1]
+        self.fields["days_worked"].min_value = Decimal("0")
+        self.fields["days_worked"].max_value = Decimal(days_in_month)
+        self.fields["days_worked"].validators.extend(
+            [
+                MinValueValidator(Decimal("0")),
+                MaxValueValidator(Decimal(days_in_month)),
+            ]
+        )
+        self.fields["days_worked"].widget.attrs["max"] = str(days_in_month)
+        if self.instance.pay_basis == Employee.MONTHLY:
+            self.fields["days_worked"].disabled = True
+
+
+class PayrollPaymentForm(forms.Form):
+    payment_date = forms.DateField(
+        initial=timezone.localdate,
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}),
+    )
+    method = forms.ChoiceField(
+        choices=PayrollPayment.PAYMENT_METHOD_CHOICES,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    payment_account = forms.ModelChoiceField(
+        queryset=Account.objects.filter(
+            is_active=True,
+            account_type=Account.ASSET,
+        ).order_by("code"),
+        widget=forms.Select(attrs={"class": "form-select"}),
+        label="Cash / bank account",
+    )
+    amount = forms.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        widget=forms.NumberInput(
+            attrs={"class": "form-control", "min": "0.01", "step": "0.01"}
+        ),
+    )
+    reference = forms.CharField(
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control"}),
+    )
+
+    def clean_payment_date(self):
+        payment_date = self.cleaned_data["payment_date"]
+        if payment_date > timezone.localdate():
+            raise forms.ValidationError("Payment date cannot be in the future.")
+        return payment_date
+
+
+class PayrollPaymentFilterForm(forms.Form):
+    search = forms.CharField(
+        required=False,
+        label="Employee / reference",
+        widget=forms.TextInput(
+            attrs={"class": "form-control", "placeholder": "Name, payment no. or reference"}
+        ),
+    )
+    date_from = forms.DateField(
+        required=False,
+        label="Paid from",
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}),
+    )
+    date_to = forms.DateField(
+        required=False,
+        label="Paid to",
+        widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}),
+    )
+    method = forms.ChoiceField(
+        required=False,
+        choices=[("", "All methods"), *PayrollPayment.PAYMENT_METHOD_CHOICES],
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        date_from = cleaned_data.get("date_from")
+        date_to = cleaned_data.get("date_to")
+        if date_from and date_to and date_from > date_to:
+            raise forms.ValidationError("'Paid from' must be on or before 'Paid to'.")
+        return cleaned_data
+
 
 class CustomerForm(StyledModelForm):
     class Meta:

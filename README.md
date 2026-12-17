@@ -54,11 +54,17 @@ python manage.py runserver
 9. In **Cash Book**, enter daily cash receipts and expenses with a narration, then count the cash in hand by denomination. The opening balance carries from the prior day's cash count; use **View reports** or **Download daily PDF** for date-wise reports.
 10. Enter TDS transactions.
 11. Use **Accounts & KPIs** for daily, monthly, and yearly invoice, receipt, cash-payment, ledger expense, and ledger profit summaries. Add expense and adjustment journals as balanced debit/credit entries.
+12. Use **Salary & Payroll** to add employees (with or without CRM accounts), create a monthly draft, enter payable days for daily-wage workers, and post approved gross pay to the salary expense/payable ledger accounts. Record cash or bank payments against each employee; cash payouts also appear in Cash Book.
 
 ## Employee portal and access
-Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. Staff administrators create employee accounts through **User Management** and review per-user activity in **User Reports**. Both employees and staff can enter Goods Receipts and Lorry Receipts, update LR statuses, and upload invoice reports. Employees can record company-cash expenses in **Daily Expenses**; those payments are attributed to the employee and appear in the staff **Cash Book** and daily reports. **LR Entry** accepts an uploaded LR number and fills available details from its latest matching upload; the user selects a GR and reviews the compact entry form before saving. **Edit LR** from LR Status opens the detailed LR record form; printable invoices are created separately from **Enter Bill**. New bills use today's server-local date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Cashbook balances/reports, receipt entry, TDS, Accounts & KPIs, rate configuration, branch management, and Django administration remain limited to staff accounts.
+Employees use the same sign-in page at `/accounts/login/`; non-staff accounts are sent to the employee operations portal at `/employee/`. The top bar shows the server-local date/time and time since sign-in; this is session duration, not active/idle work tracking, and stops when the user logs out or the session expires. Staff administrators create employee accounts through **User Management** and review per-user activity in **User Reports**. Both employees and staff can enter Goods Receipts and Lorry Receipts, update LR statuses, and upload invoice reports. Employees can record company-cash expenses in **Daily Expenses**; those payments are attributed to the employee and appear in the staff **Cash Book** and daily reports. **LR Entry** accepts an uploaded LR number and fills available details from its latest matching upload; the user selects a GR and reviews the compact entry form before saving. **Edit LR** from LR Status opens the detailed LR record form; printable invoices are created separately from **Enter Bill**. New bills use today's server-local date. Employees can view and print their own bills, while staff can view all bills and edit invoice or schedule dates. Cashbook balances/reports, receipt entry, TDS, Accounts & KPIs, rate configuration, branch management, and Django administration remain limited to staff accounts.
 
 Bill line amounts are calculated as quantity × rate and rounded to two decimal places. Enter the tax amount explicitly; the ERP does not infer a GST rate or tax split.
+
+## Salary and payroll
+Staff administrators can maintain a separate employee salary roster and optionally link each profile to one active non-admin CRM account. Workers without system logins can be added directly. Monthly profiles use their fixed monthly salary; daily-wage profiles use a manually entered number of payable days for each month. This is not attendance tracking and does not calculate deductions or statutory contributions.
+
+Each monthly payroll is first created as a draft with a salary expense account and salary payable liability account. Review the employee lines and manually entered payable days before posting; posting creates a balanced ledger journal and locks the run. Record full or partial payments from the payable balance using an active asset account. Every payout is retained with its payment date, employee, amount, payment number, method, account, reference, and recording user. The staff-only Salary Payment Register can be searched and filtered by employee/reference, date range, and payment method; payroll details also show their payment history. Cash payouts create a cashbook payment; bank transfers do not. Review account mappings and payroll reports with your accountant before production use.
 
 ## 5. Import file format
 The import screen accepts `.csv` and `.xlsx`, detects a report header below title rows, and stores each upload in a dated batch. Repeated LR numbers remain in history; LR Entry uses the latest uploaded batch/row. Supported fields are case-insensitive:
@@ -92,7 +98,7 @@ This is **Version 0.1 – runnable foundation**, not a finished audited accounti
 - Customer/vendor subledgers, accounts-receivable settlement, cash-book-to-ledger reconciliation, opening balances, and TDS journals.
 - Cashbook-to-bank/ledger reconciliation, cash-count variance approval/audit trail, and the exact existing paper layout.
 - Stock movement audit trail, delivery proof and scheduled notifications. The dashboard currently flags 48-hour pending consignments when loaded; background email/SMS notifications need a task queue and credentials.
-- Fine-grained roles, audit logs, backups, deployment hardening, HTTPS, monitoring and restore testing.
+- Fine-grained role design, tamper-evident audit logs, provider-specific backup scheduling, monitoring and restore drills.
 - Automated tests, financial reconciliation and GST/TDS review by your accountant.
 
 Do not use live financial/customer data until the workflows, access controls, backups and accounting calculations have been tested and approved.
@@ -100,12 +106,34 @@ Do not use live financial/customer data until the workflows, access controls, ba
 ## 8. PostgreSQL configuration
 Set a PostgreSQL connection URL in `.env`, for example:
 ```env
-DATABASE_URL=postgresql://srd_user:your_password@localhost:5432/srd_logistics
+DJANGO_ENV=production
 DJANGO_DEBUG=False
 DJANGO_SECRET_KEY=use-a-long-random-secret
 DJANGO_ALLOWED_HOSTS=your-domain.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://your-domain.com
+DATABASE_URL=postgresql://srd_user:your_password@localhost:5432/srd_logistics
+MEDIA_ROOT=/persistent-storage/media
 ```
-For production, configure HTTPS, secure cookies, static file serving, database backups and a proper secrets manager. Do not commit `.env` to source control.
+In production, `DJANGO_ENV=production` requires a secret key, explicit allowed hosts, and PostgreSQL; debug mode is rejected. Configure the persistent volume at `MEDIA_ROOT`, HTTPS termination, CSRF trusted origins, and a secrets manager. WhiteNoise serves collected static assets. Run `python manage.py migrate --noinput` once as a release/deploy step; do not run migrations independently in every web worker.
 
-## 9. Next development step
+The included `Dockerfile` builds a Gunicorn image and collects static assets. A paid managed container host with managed PostgreSQL (for example, Render) is a low-operations starting point; use persistent media storage or object storage, never an ephemeral/free filesystem for company documents. Provide the required environment variables at runtime, mount durable storage for `MEDIA_ROOT`, and run migrations as a one-off release command. A container filesystem is not durable storage.
+
+Before cutover, make a verified backup and migrate the current SQLite database and media files to the production database/storage; the Docker image intentionally excludes `db.sqlite3` and `media/`. Confirm record counts and representative invoice, LR, and cashbook totals before directing staff to the hosted system. HSTS subdomain/preload settings are left opt-in until every company subdomain is confirmed to use HTTPS.
+
+No automatic business-data cleanup is enabled. Keep invoices, LR/GR records, cashbook entries, import batches, and uploaded documents. Daily encrypted database and media backups, off-site retention, and a successful restore drill are required before go-live; configure them with the selected host/storage provider. Do not use a cleanup job to purge business records or attachments.
+
+## 9. REST API
+The versioned API is rooted at `/api/v1/`. Obtain a short-lived access token at `POST /api/v1/auth/token/` with `username` and `password`, then send `Authorization: Bearer <access-token>`. Refresh at `POST /api/v1/auth/token/refresh/`; `GET /api/v1/me/` returns the authenticated user and staff flag. Responses are paginated (50 per page); use `?page=2`, `?search=...`, and supported ordering fields as appropriate. Token requests are throttled.
+
+Operational endpoints include customers, destinations, branches, rates, goods receipts, consignments, employee expenses, cashbook entries/days, sales invoices, billing schedules, accounts, journals, and TDS entries. Authenticated employees can create GRs and LRs, update LR status, and submit expenses; their cashbook API view is limited to their own payments. Staff can manage reference data, use the full cashbook/report endpoints, and read accounting reports. Financial records cannot be deleted through the API. Accounting posting, invoice creation, spreadsheet import, and PDF workflows remain on their existing web screens so API requests cannot bypass their current validation/posting rules.
+
+Useful operations:
+- `GET /api/v1/consignments/next-number/` generates an LR reference.
+- `POST /api/v1/consignments/` creates an LR; imported LR payment status is applied using the same logic as the web entry form.
+- `POST /api/v1/consignments/{id}/status/` accepts a valid `status`.
+- `POST /api/v1/expenses/` records an employee payment; the server forces it to a payment and assigns the authenticated employee.
+- Staff can read `GET /api/v1/cashbook/days/daily-summary/?date=YYYY-MM-DD` and save denomination counts with `POST /api/v1/cashbook/days/count/`.
+- `GET /healthz/` reports application/database readiness without exposing internal details.
+
+## 10. Next development step
 Review the chart of accounts, system sales/tax accounts, expense-account setup, opening balances, and cash-book reconciliation with your accountant before using the ledger for statutory reporting. Share a masked cash book sample and article/weight tariffs including FOV and GC to refine the remaining workflows.

@@ -9,9 +9,11 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django import forms
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Sum, Q
+from django.forms import modelformset_factory
+from django.core.paginator import Paginator
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
@@ -23,8 +25,31 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from .models import Account, Branch, Customer, Destination, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, InvoiceImportBatch, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice, BillingSchedule, InvoiceLine, JournalEntry, JournalLine
-from .forms import AccountForm, BranchForm, CustomerForm, DestinationForm, GoodsReceiptForm, RateMasterForm, ConsignmentForm, EmployeeConsignmentForm, LorryReceiptForm, LorryReceiptStatusForm, CashBookForm, CashBookDayForm, EmployeeCashExpenseForm, TDSForm, InvoiceEntryForm, InvoiceLineFormSet, JournalEntryForm, JournalLineFormSet, StaffUserCreationForm
+from .models import Account, Branch, Customer, Destination, Employee, GoodsReceipt, RateMaster, Consignment, ImportedInvoice, InvoiceImportBatch, CashBookEntry, CashBookDay, TDSEntry, SalesInvoice, BillingSchedule, InvoiceLine, JournalEntry, JournalLine, PayrollLine, PayrollPayment, PayrollRun
+from .forms import AccountForm, BranchForm, CustomerForm, DestinationForm, GoodsReceiptForm, RateMasterForm, ConsignmentForm, EmployeeConsignmentForm, LorryReceiptForm, LorryReceiptStatusForm, CashBookForm, CashBookDayForm, EmployeeCashExpenseForm, TDSForm, InvoiceEntryForm, InvoiceLineFormSet, JournalEntryForm, JournalLineFormSet, PayrollEmployeeForm, PayrollLineForm, PayrollPaymentFilterForm, PayrollPaymentForm, PayrollRunForm, StaffUserCreationForm
+from .services import (
+    apply_imported_invoice_payment as _apply_imported_invoice_payment,
+    cashbook_daily_data as _cashbook_daily_data,
+    invoice_payment_details as _invoice_payment_details,
+    invoice_payment_for_lr as _invoice_payment_for_lr,
+    get_cashbook_day as _get_cashbook_day,
+    new_cashbook_voucher as _new_cashbook_voucher,
+    new_lr_reference as _new_lr_reference,
+)
+from django.db.models import Max
+from .payroll_services import (
+    undo_salary_payment,
+    add_missing_payroll_employees,
+    create_payroll_run,
+    post_payroll_run,
+    record_payroll_payment,
+)
+
+PayrollLineFormSet = modelformset_factory(
+    PayrollLine,
+    form=PayrollLineForm,
+    extra=0,
+)
 
 def staff_required(view):
     @login_required
@@ -134,53 +159,6 @@ def rate_add(request): return save_form(request,RateMasterForm,"erp/form.html","
 def consignment_add(request):
     form_class=ConsignmentForm if request.user.is_staff else EmployeeConsignmentForm
     return save_form(request,form_class,"erp/form.html","LR Entry","lr_status")
-
-def _new_lr_reference():
-    while True:
-        number=f"LR-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
-        if not Consignment.objects.filter(awb_number=number).exists():
-            return number
-
-def _latest_imported_invoice_for_lr(lr_number):
-    return ImportedInvoice.objects.filter(lr_number__iexact=lr_number).order_by(
-        "-batch__uploaded_at","-batch_id","-row_number","-id",
-    ).first()
-
-def _invoice_payment_details(invoice):
-    paid=invoice.paid_flag or (invoice.to_pay <= 0 and invoice.paid_amount > 0)
-    if paid:
-        bill_amount=Decimal("0.00")
-        status="Already Paid"
-    else:
-        bill_amount=invoice.to_pay if invoice.to_pay > 0 else max(
-            invoice.invoice_total-invoice.paid_amount,Decimal("0.00"),
-        )
-        status=f"Balance Due: {bill_amount:,.2f}" if bill_amount > 0 else "No balance due"
-    return {
-        "bill_amount":bill_amount,
-        "credit":bill_amount > 0,
-        "paid":paid,
-        "status":status,
-    }
-
-def _invoice_payment_for_lr(lr_number):
-    invoice=_latest_imported_invoice_for_lr(lr_number)
-    return _invoice_payment_details(invoice) if invoice else None
-
-def _apply_imported_invoice_payment(item):
-    invoice=_latest_imported_invoice_for_lr(item.awb_number)
-    if not invoice:
-        return None
-    payment=_invoice_payment_details(invoice)
-    item.paid=payment["paid"]
-    item.credit=payment["credit"]
-    item.bill_amount=payment["bill_amount"]
-    Consignment.objects.filter(pk=item.pk).update(
-        paid=item.paid,
-        credit=item.credit,
-        bill_amount=item.bill_amount,
-    )
-    return payment
 
 @login_required
 def lr_entry(request):
@@ -391,95 +369,6 @@ def lr_document(request,pk):
         as_attachment=True,
         filename=item.documents.name.rsplit("/",1)[-1],
     )
-
-def _cashbook_net(entries):
-    receipts=entries.filter(entry_type=CashBookEntry.RECEIPT).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-    payments=entries.filter(entry_type=CashBookEntry.PAYMENT).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-    return receipts-payments
-
-def _cashbook_opening_balance(selected_date):
-    previous=CashBookDay.objects.filter(cash_date__lt=selected_date).order_by("-cash_date").first()
-    if previous:
-        if previous.counted_at:
-            balance=Decimal(previous.cash_counted)
-            balance+=_cashbook_net(CashBookEntry.objects.filter(
-                entry_date=previous.cash_date,
-                created_at__gt=previous.counted_at,
-            ))
-        else:
-            balance=previous.opening_balance+_cashbook_net(
-                CashBookEntry.objects.filter(entry_date=previous.cash_date),
-            )
-        balance+=_cashbook_net(CashBookEntry.objects.filter(
-            entry_date__gt=previous.cash_date,
-            entry_date__lt=selected_date,
-        ))
-        return balance
-    return _cashbook_net(CashBookEntry.objects.filter(entry_date__lt=selected_date))
-
-def _get_cashbook_day(selected_date):
-    day,_=CashBookDay.objects.get_or_create(
-        cash_date=selected_date,
-        defaults={"opening_balance":_cashbook_opening_balance(selected_date)},
-    )
-    if not day.counted_at:
-        opening_balance=_cashbook_opening_balance(selected_date)
-        if day.opening_balance!=opening_balance:
-            day.opening_balance=opening_balance
-            day.save(update_fields=["opening_balance"])
-    return day
-
-def _new_cashbook_voucher():
-    while True:
-        voucher=f"CB-{timezone.localdate():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
-        if not CashBookEntry.objects.filter(voucher_no=voucher).exists():
-            return voucher
-
-def _cashbook_daily_data(selected_date,day,count_form=None):
-    items=list(CashBookEntry.objects.filter(entry_date=selected_date).select_related("created_by").order_by("created_at","id"))
-    receipts=sum((item.amount for item in items if item.entry_type==CashBookEntry.RECEIPT),Decimal("0.00"))
-    payments=sum((item.amount for item in items if item.entry_type==CashBookEntry.PAYMENT),Decimal("0.00"))
-    running_balance=day.opening_balance
-    for item in items:
-        running_balance += item.amount if item.entry_type==CashBookEntry.RECEIPT else -item.amount
-        item.running_balance=running_balance
-    counted_cash=Decimal(day.cash_counted) if day.counted_at else None
-    denominations=(
-        (500,"notes_500","notes"),
-        (200,"notes_200","notes"),
-        (100,"notes_100","notes"),
-        (50,"notes_50","notes"),
-        (20,"notes_20","notes"),
-        (10,"notes_10","notes"),
-        (5,"notes_5","coins / notes"),
-        (2,"notes_2","coins"),
-        (1,"notes_1","coins"),
-    )
-    denomination_rows=[
-        {
-            "value":value,
-            "unit":unit,
-            "field":count_form[field_name] if count_form else None,
-            "count":getattr(day,field_name),
-            "total":value*getattr(day,field_name),
-        }
-        for value,field_name,unit in denominations
-    ]
-    return {
-        "items":items,
-        "selected_date":selected_date,
-        "day":day,
-        "opening_balance":day.opening_balance,
-        "receipts":receipts,
-        "payments":payments,
-        "expected_balance":running_balance,
-        "counted_cash":counted_cash,
-        "cash_variance":counted_cash-running_balance if counted_cash is not None else None,
-        "has_cash_count":counted_cash is not None,
-        "has_cash_variance":counted_cash is not None and counted_cash!=running_balance,
-        "counted_at":day.counted_at,
-        "denomination_rows":denomination_rows,
-    }
 
 def _cashbook_pdf_table_style():
     return TableStyle([
@@ -912,6 +801,407 @@ def user_management(request):
         return redirect("user_management")
     users=get_user_model().objects.order_by("username")
     return render(request,"erp/user_management.html",{"form":form,"users":users})
+
+@staff_required
+@require_POST
+def salary_paid(request):
+    try:
+        line_id, version, amount = request.POST.get("salary", "").split(":")
+        line_id, version = int(line_id), int(version)
+    except ValueError:
+        raise PermissionDenied
+    get_object_or_404(PayrollLine, pk=line_id)
+    form = PayrollPaymentForm({
+        "method": request.POST.get("method"),
+        "payment_account": request.POST.get("payment_account"),
+        "amount": amount, "payment_date": timezone.localdate(),
+    })
+    if form.is_valid():
+        data = form.cleaned_data
+        try:
+            payment = record_payroll_payment(
+                line_id, user=request.user, expected_version=version, **data
+            )
+        except ValidationError as error:
+            messages.error(request, error.messages[0])
+        else:
+            request.session["salary_account"] = payment.payment_account_id
+            request.session["salary_method"] = payment.method
+            messages.success(request, f"{payment.line.employee_name} paid {payment.amount:.2f}. Use Edit to undo.")
+    else:
+        messages.error(request, "Check the payment method, account and amount.")
+    return redirect("payroll")
+
+
+@staff_required
+@require_POST
+def salary_undo(request, pk):
+    get_object_or_404(PayrollPayment, pk=pk)
+    try:
+        undo_salary_payment(pk, request.user)
+    except ValidationError as error:
+        messages.error(request, error.messages[0])
+    else:
+        messages.success(request, "Payment reversed. The salary balance has been restored.")
+    return redirect("payroll")
+
+
+def _payroll_dashboard_context(employee_form=None, run_form=None):
+    employees = Employee.objects.select_related("linked_user").all()
+    available_users = get_user_model().objects.filter(
+        is_active=True,
+        is_staff=False,
+        is_superuser=False,
+    ).exclude(
+        pk__in=Employee.objects.exclude(linked_user__isnull=True).values_list(
+            "linked_user_id", flat=True
+        )
+    ).order_by("username")
+    # Aggregate payments per line first so instalments never multiply gross pay.
+    posted = (
+        PayrollLine.objects.filter(run__status=PayrollRun.POSTED, include_in_payroll=True)
+        .values("employee_id", "run_id", "run__period_start", "id", "gross_amount")
+        .annotate(version=Max("payments__id"), paid=Sum("payments__amount", default=Decimal("0.00")))
+        .order_by("run__period_start")
+    )
+    roster = {employee.pk: employee for employee in employees}
+    for employee in roster.values():
+        employee.earned = employee.paid = employee.balance = Decimal("0.00")
+        employee.open_lines = []
+    for line in posted:
+        employee = roster[line["employee_id"]]
+        line["due"] = line["gross_amount"] - line["paid"]
+        employee.earned += line["gross_amount"]
+        employee.paid += line["paid"]
+        employee.balance += line["due"]
+        if line["due"] > 0:
+            employee.open_lines.append(line)
+
+    reversed_numbers = set(PayrollPayment.objects.filter(amount__lt=0).values_list("reference", flat=True))
+    latest = {}
+    for payment in PayrollPayment.objects.filter(amount__gt=0).exclude(
+        payment_no__in=reversed_numbers
+    ).select_related("line__run", "created_by").order_by("-id").iterator():
+        latest.setdefault(payment.line.employee_id, payment)
+    for employee in employees:
+        employee.last_salary_payment = latest.get(employee.pk)
+    runs = list(PayrollRun.objects.order_by("-period_start")[:12])
+    recent_payments = PayrollPayment.objects.select_related(
+        "line__run",
+        "payment_account",
+        "created_by",
+    ).order_by("-payment_date", "-id")[:8]
+    for run in runs:
+        run.payroll_total = run.lines.filter(
+            include_in_payroll=True
+        ).aggregate(total=Sum("gross_amount"))["total"] or Decimal("0.00")
+        run.paid_total = PayrollPayment.objects.filter(
+            line__run=run
+        ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        run.outstanding_total = max(
+            run.payroll_total - run.paid_total,
+            Decimal("0.00"),
+        )
+    return {
+        "employees": employees,
+        "salary_accounts": PayrollPaymentForm().fields["payment_account"].queryset,
+        "salary_due": sum((e.balance for e in employees), Decimal("0.00")),
+        "active_employee_count": employees.filter(is_active=True).count(),
+        "available_users": available_users,
+        "runs": runs,
+        "recent_payments": recent_payments,
+        "employee_form": employee_form or PayrollEmployeeForm(),
+        "run_form": run_form or PayrollRunForm(),
+    }
+
+
+@staff_required
+def payroll_dashboard(request):
+    return render(
+        request,
+        "erp/payroll_dashboard.html",
+        _payroll_dashboard_context(),
+    )
+
+
+@staff_required
+def payroll_employee_add(request):
+    initial = {}
+    linked_user_id = request.GET.get("linked_user")
+    if linked_user_id:
+        initial["linked_user"] = linked_user_id
+    form = PayrollEmployeeForm(request.POST or None, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                employee = form.save()
+        except IntegrityError:
+            form.add_error(
+                None,
+                "That employee code or CRM login is already linked to another employee.",
+            )
+        else:
+            messages.success(request, f"{employee.name} was added to the payroll roster.")
+            return redirect("payroll")
+    return render(
+        request,
+        "erp/form.html",
+        {"form": form, "title": "Add payroll employee"},
+    )
+
+
+@staff_required
+def payroll_employee_edit(request, pk):
+    employee = get_object_or_404(Employee, pk=pk)
+    form = PayrollEmployeeForm(request.POST or None, instance=employee)
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                employee = form.save()
+        except IntegrityError:
+            form.add_error(
+                None,
+                "That employee code or CRM login is already linked to another employee.",
+            )
+        else:
+            messages.success(request, f"{employee.name} was updated.")
+            return redirect("payroll")
+    return render(
+        request,
+        "erp/form.html",
+        {"form": form, "title": "Edit payroll employee"},
+    )
+
+
+@staff_required
+def payroll_run_create(request):
+    form = PayrollRunForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            run = create_payroll_run(
+                period_start=form.cleaned_data["period_start"],
+                expense_account=form.cleaned_data["expense_account"],
+                payable_account=form.cleaned_data["payable_account"],
+                user=request.user,
+            )
+        except IntegrityError:
+            form.add_error(None, "A payroll run already exists for that month.")
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            messages.success(
+                request,
+                f"Draft payroll for {run.period_start:%B %Y} was created.",
+            )
+            return redirect("payroll_run_detail", pk=run.pk)
+    return render(
+        request,
+        "erp/payroll_create.html",
+        {"run_form": form},
+    )
+
+
+def _payroll_run_context(run, formset):
+    rows = []
+    paid_by_line = dict(
+        PayrollPayment.objects.filter(line__run=run)
+        .values("line_id")
+        .annotate(total=Sum("amount"))
+        .values_list("line_id", "total")
+    )
+    for form in formset.forms:
+        line = form.instance
+        paid_amount = paid_by_line.get(line.pk, Decimal("0.00"))
+        rows.append(
+            {
+                "form": form,
+                "line": line,
+                "paid_amount": paid_amount,
+                "outstanding": max(line.gross_amount - paid_amount, Decimal("0.00")),
+            }
+        )
+    payroll_total = sum(
+        (
+            row["line"].gross_amount
+            for row in rows
+            if row["line"].include_in_payroll
+        ),
+        Decimal("0.00"),
+    )
+    paid_total = sum(
+        (row["paid_amount"] for row in rows),
+        Decimal("0.00"),
+    )
+    return {
+        "run": run,
+        "line_formset": formset,
+        "line_rows": rows,
+        "payroll_total": payroll_total,
+        "paid_total": paid_total,
+        "outstanding_total": max(payroll_total - paid_total, Decimal("0.00")),
+        "payments": PayrollPayment.objects.filter(line__run=run).select_related(
+            "line__run",
+            "payment_account",
+            "created_by",
+            "journal_entry",
+            "cashbook_entry",
+        ).order_by("-payment_date", "-id"),
+    }
+
+
+@staff_required
+def payroll_run_detail(request, pk):
+    run = get_object_or_404(PayrollRun, pk=pk)
+    action = request.POST.get("action", "") if request.method == "POST" else ""
+    line_formset = PayrollLineFormSet(
+        request.POST if action == "save_lines" else None,
+        queryset=PayrollLine.objects.filter(run=run).select_related("employee"),
+        prefix="lines",
+        form_kwargs={"run": run},
+    )
+
+    if request.method == "POST":
+        if action == "save_lines":
+            with transaction.atomic():
+                locked_run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+                if locked_run.status != PayrollRun.DRAFT:
+                    messages.error(request, "Posted payroll lines cannot be changed.")
+                    return redirect("payroll_run_detail", pk=run.pk)
+                if line_formset.is_valid():
+                    line_formset.save()
+                    messages.success(request, "Payroll draft was updated.")
+                    return redirect("payroll_run_detail", pk=run.pk)
+        elif action == "add_missing":
+            try:
+                added = add_missing_payroll_employees(run.pk)
+            except ValidationError as error:
+                messages.error(request, " ".join(error.messages))
+            else:
+                if added:
+                    messages.success(request, f"Added {added} active employee(s).")
+                else:
+                    messages.info(request, "All active employees are already included.")
+            return redirect("payroll_run_detail", pk=run.pk)
+        elif action == "post":
+            try:
+                post_payroll_run(run.pk, request.user)
+            except ValidationError as error:
+                messages.error(request, " ".join(error.messages))
+            else:
+                messages.success(request, "Payroll posted to the ledger.")
+                return redirect("payroll_run_detail", pk=run.pk)
+            return redirect("payroll_run_detail", pk=run.pk)
+
+    run.refresh_from_db()
+    return render(
+        request,
+        "erp/payroll_run_detail.html",
+        _payroll_run_context(run, line_formset),
+    )
+
+
+@staff_required
+def payroll_payment_add(request, run_pk, line_pk):
+    line = get_object_or_404(
+        PayrollLine.objects.select_related("run"),
+        pk=line_pk,
+        run_id=run_pk,
+    )
+    if line.run.status != PayrollRun.POSTED or not line.include_in_payroll:
+        messages.error(request, "This payroll line is not available for payment.")
+        return redirect("payroll_run_detail", pk=run_pk)
+    paid = line.payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    outstanding = max(line.gross_amount - paid, Decimal("0.00"))
+    if outstanding <= 0:
+        messages.info(request, "This employee has no outstanding salary balance.")
+        return redirect("payroll_run_detail", pk=run_pk)
+
+    form = PayrollPaymentForm(
+        request.POST or None,
+        initial={"amount": outstanding},
+    )
+    if request.method == "POST" and form.is_valid():
+        try:
+            payment = record_payroll_payment(
+                line.pk,
+                amount=form.cleaned_data["amount"],
+                payment_date=form.cleaned_data["payment_date"],
+                method=form.cleaned_data["method"],
+                payment_account=form.cleaned_data["payment_account"],
+                reference=form.cleaned_data["reference"],
+                user=request.user,
+            )
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            messages.success(
+                request,
+                f"Salary payment {payment.payment_no} recorded and posted.",
+            )
+            return redirect("payroll_run_detail", pk=run_pk)
+    return render(
+        request,
+        "erp/payroll_payment.html",
+        {
+            "form": form,
+            "line": line,
+            "outstanding": outstanding,
+        },
+    )
+
+
+@staff_required
+def payroll_payment_history(request):
+    form = PayrollPaymentFilterForm(request.GET or None)
+    payments = PayrollPayment.objects.select_related(
+        "line__run",
+        "payment_account",
+        "created_by",
+        "journal_entry",
+        "cashbook_entry",
+    )
+    if form.is_valid():
+        search = form.cleaned_data["search"].strip()
+        date_from = form.cleaned_data["date_from"]
+        date_to = form.cleaned_data["date_to"]
+        method = form.cleaned_data["method"]
+        if search:
+            payments = payments.filter(
+                Q(line__employee_name__icontains=search)
+                | Q(line__employee_code__icontains=search)
+                | Q(payment_no__icontains=search)
+                | Q(reference__icontains=search)
+                | Q(payment_account__name__icontains=search)
+                | Q(payment_account__code__icontains=search)
+            )
+        if date_from:
+            payments = payments.filter(payment_date__gte=date_from)
+        if date_to:
+            payments = payments.filter(payment_date__lte=date_to)
+        if method:
+            payments = payments.filter(method=method)
+
+    payments = payments.order_by("-payment_date", "-id")
+    total_paid = payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    paginator = Paginator(payments, 50)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    reversed_numbers = set(PayrollPayment.objects.filter(
+        amount__lt=0, reference__in=[p.payment_no for p in page_obj]
+    ).values_list("reference", flat=True))
+    for payment in page_obj:
+        payment.reversed = payment.payment_no in reversed_numbers
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    return render(
+        request,
+        "erp/payroll_payment_history.html",
+        {
+            "form": form,
+            "page_obj": page_obj,
+            "total_paid": total_paid,
+            "query_string": query_params.urlencode(),
+        },
+    )
 
 @staff_required
 def user_reports(request):

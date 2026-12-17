@@ -1,0 +1,8 @@
+<details>
+  <summary class="text-primary">Edit</summary>
+  <form method="post" action="{% url 'salary_undo' payment.pk %}">
+    {% csrf_token %}
+    <p class="small mb-1">Undo {{ payment.payment_no }} to restore the balance. You can then record the correct payment.</p>
+    <button class="btn btn-sm btn-outline-danger">Undo payment</button>
+  </form>
+</details>

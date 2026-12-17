@@ -1,0 +1,114 @@
+{% extends "erp/base.html" %}
+{% block title %}Payroll {{ run.period_start|date:"F Y" }} | SRD Logistics{% endblock %}
+{% block content %}
+<div class="page-heading d-flex justify-content-between align-items-end flex-wrap gap-3">
+  <div>
+    <div class="page-eyebrow">Salary & Payroll</div>
+    <h2 class="mb-1">{{ run.period_start|date:"F Y" }}</h2>
+    <p class="text-secondary mb-0">Salary expense: {{ run.expense_account }} · Payable: {{ run.payable_account }}</p>
+  </div>
+  <a class="btn btn-light" href="{% url 'payroll' %}">← Payroll dashboard</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-4"><section class="metric payroll-metric"><span class="metric-label">Payroll total</span><strong>₹{{ payroll_total|floatformat:2 }}</strong><span class="metric-note">Included employee lines</span></section></div>
+  <div class="col-md-4"><section class="metric payroll-metric"><span class="metric-label">Paid to date</span><strong>₹{{ paid_total|floatformat:2 }}</strong><span class="metric-note">Payments posted to the ledger</span></section></div>
+  <div class="col-md-4"><section class="metric payroll-metric"><span class="metric-label">Outstanding</span><strong>₹{{ outstanding_total|floatformat:2 }}</strong><span class="metric-note">Remaining salary payable</span></section></div>
+</div>
+
+<section class="panel">
+  <div class="section-heading flex-wrap">
+    <div>
+      <h5 class="mb-1">Employee payroll lines</h5>
+      {% if run.status == "draft" %}
+      <p class="small text-secondary mb-0">Enter payable days for daily-wage workers. Monthly employees use their fixed monthly salary.</p>
+      {% else %}
+      <p class="small text-secondary mb-0">Posted lines are locked. Partial payments can be recorded against each included employee.</p>
+      {% endif %}
+    </div>
+    <span class="badge {% if run.status == 'posted' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ run.get_status_display }}</span>
+  </div>
+
+  {% if run.status == "draft" %}
+  <form method="post">
+    {% csrf_token %}
+    {{ line_formset.management_form }}
+    {{ line_formset.non_form_errors }}
+  {% endif %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle payroll-lines-table">
+      <thead><tr><th>Employee</th><th>Pay basis</th><th>Rate</th><th>Payable days</th><th>Include</th><th>Gross pay</th>{% if run.status == "posted" %}<th>Paid</th><th>Outstanding</th><th></th>{% endif %}</tr></thead>
+      <tbody>
+        {% for row in line_rows %}
+        <tr>
+          <td>
+            {% if run.status == "draft" %}{{ row.form.id }}{% endif %}
+            <strong>{{ row.line.employee_name }}</strong>
+            <div class="small text-secondary">{{ row.line.employee_code }}</div>
+            {% if row.form.non_field_errors %}<div class="text-danger small">{{ row.form.non_field_errors }}</div>{% endif %}
+          </td>
+          <td>{{ row.line.get_pay_basis_display }}</td>
+          <td>₹{{ row.line.rate_snapshot|floatformat:2 }}{% if row.line.pay_basis == "daily" %}<span class="small text-secondary"> / day</span>{% endif %}</td>
+          <td>
+            {% if run.status == "draft" %}
+              {{ row.form.days_worked }}
+              {{ row.form.days_worked.errors }}
+            {% elif row.line.pay_basis == "daily" %}{{ row.line.days_worked|floatformat:2 }}{% else %}—{% endif %}
+          </td>
+          <td>
+            {% if run.status == "draft" %}
+              <div class="form-check">{{ row.form.include_in_payroll }}<label class="form-check-label" for="{{ row.form.include_in_payroll.id_for_label }}">Include</label></div>
+              {{ row.form.include_in_payroll.errors }}
+            {% elif row.line.include_in_payroll %}<span class="badge text-bg-success">Included</span>{% else %}<span class="badge text-bg-secondary">Excluded</span>{% endif %}
+          </td>
+          <td><strong>₹{{ row.line.gross_amount|floatformat:2 }}</strong></td>
+          {% if run.status == "posted" %}
+          <td>₹{{ row.paid_amount|floatformat:2 }}</td>
+          <td><strong>₹{{ row.outstanding|floatformat:2 }}</strong></td>
+          <td class="text-end">{% if row.outstanding > 0 and row.line.include_in_payroll %}<a class="btn btn-sm btn-outline-primary" href="{% url 'payroll_payment_add' run.pk row.line.pk %}">Record payment</a>{% else %}—{% endif %}</td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-secondary py-4">No payroll lines yet. Add active employees to this draft.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if run.status == "draft" %}
+    <button class="btn btn-primary" type="submit" name="action" value="save_lines">Save draft</button>
+  </form>
+  <div class="d-flex flex-wrap gap-2 mt-3">
+    <form method="post">{% csrf_token %}<button class="btn btn-outline-primary" type="submit" name="action" value="add_missing">Add newly active employees</button></form>
+    <form method="post" onsubmit="return confirm('Post this payroll to the ledger? Posted payroll lines cannot be changed.');">{% csrf_token %}<button class="btn btn-success" type="submit" name="action" value="post">Post payroll</button></form>
+  </div>
+  {% endif %}
+</section>
+{% if run.status == "posted" %}
+<section class="panel mt-4">
+  <div class="section-heading">
+    <h5>Payment history for this payroll</h5>
+    <a class="section-link" href="{% url 'payroll_payment_history' %}">Full payment register →</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Paid on</th><th>Employee</th><th>Payment no.</th><th>Amount</th><th>Method / account</th><th>Reference</th><th>Cashbook voucher</th></tr></thead>
+      <tbody>
+        {% for payment in payments %}
+        <tr>
+          <td>{{ payment.payment_date|date:"d M Y" }}</td>
+          <td>{{ payment.line.employee_name }}<div class="small text-secondary">{{ payment.line.employee_code }}</div></td>
+          <td><strong>{{ payment.payment_no }}</strong><div class="small text-secondary">{{ payment.journal_entry.entry_no }}</div></td>
+          <td><strong>₹{{ payment.amount|floatformat:2 }}</strong></td>
+          <td>{{ payment.get_method_display }}<div class="small text-secondary">{{ payment.payment_account.name }}</div></td>
+          <td>{{ payment.reference|default:"—" }}</td>
+          <td>{% if payment.cashbook_entry %}{{ payment.cashbook_entry.voucher_no }}{% else %}—{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-center text-secondary py-4">No salary payments recorded for this payroll yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

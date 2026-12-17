@@ -187,6 +187,11 @@ class Consignment(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     def __str__(self): return self.awb_number
+    class Meta:
+        indexes = [
+            models.Index(fields=["arrival_at"], name="lr_arrival_idx"),
+            models.Index(fields=["status", "arrival_at"], name="lr_status_arrival_idx"),
+        ]
     @property
     def is_overdue(self):
         return self.status not in [self.DELIVERED,self.RETURNED] and self.arrival_at <= timezone.now()-timezone.timedelta(hours=48)
@@ -234,6 +239,10 @@ class SalesInvoice(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="sales_invoices")
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.invoice_no
+    class Meta:
+        indexes = [
+            models.Index(fields=["invoice_date"], name="invoice_date_idx"),
+        ]
 
 class InvoiceLine(models.Model):
     invoice = models.ForeignKey(SalesInvoice, on_delete=models.CASCADE, related_name="lines")
@@ -256,6 +265,14 @@ class CashBookEntry(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.voucher_no
+    class Meta:
+        indexes = [
+            models.Index(fields=["entry_date", "entry_type"], name="cashbook_date_type_idx"),
+            models.Index(
+                fields=["created_by", "entry_type", "entry_date"],
+                name="cashbook_user_type_date_idx",
+            ),
+        ]
 
 class CashBookDay(models.Model):
     cash_date = models.DateField(unique=True)
@@ -318,3 +335,148 @@ class JournalEntry(models.Model):
 
 class JournalLine(models.Model):
     journal=models.ForeignKey(JournalEntry,on_delete=models.CASCADE,related_name="lines"); account=models.ForeignKey(Account,on_delete=models.PROTECT); debit=models.DecimalField(max_digits=14,decimal_places=2,default=0); credit=models.DecimalField(max_digits=14,decimal_places=2,default=0)
+
+
+class Employee(models.Model):
+    MONTHLY = "monthly"
+    DAILY = "daily"
+    PAY_BASIS_CHOICES = [(MONTHLY, "Monthly salary"), (DAILY, "Daily wages")]
+
+    employee_code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=180)
+    linked_user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="salary_profile",
+    )
+    phone = models.CharField(max_length=30, blank=True)
+    designation = models.CharField(max_length=120, blank=True)
+    pay_basis = models.CharField(max_length=10, choices=PAY_BASIS_CHOICES)
+    monthly_salary = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    daily_rate = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    joined_on = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "employee_code"]
+
+    def __str__(self):
+        return f"{self.employee_code} - {self.name}"
+
+
+class PayrollRun(models.Model):
+    DRAFT = "draft"
+    POSTED = "posted"
+    STATUS_CHOICES = [(DRAFT, "Draft"), (POSTED, "Posted")]
+
+    period_start = models.DateField(unique=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=DRAFT)
+    expense_account = models.ForeignKey(
+        Account, on_delete=models.PROTECT, related_name="payroll_expense_runs"
+    )
+    payable_account = models.ForeignKey(
+        Account, on_delete=models.PROTECT, related_name="payroll_payable_runs"
+    )
+    journal_entry = models.OneToOneField(
+        JournalEntry,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="payroll_run",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_payroll_runs",
+    )
+    posted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="posted_payroll_runs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-period_start"]
+
+    def __str__(self):
+        return self.period_start.strftime("%B %Y")
+
+
+class PayrollLine(models.Model):
+    run = models.ForeignKey(PayrollRun, on_delete=models.PROTECT, related_name="lines")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="payroll_lines")
+    employee_code = models.CharField(max_length=30)
+    employee_name = models.CharField(max_length=180)
+    pay_basis = models.CharField(max_length=10, choices=Employee.PAY_BASIS_CHOICES)
+    rate_snapshot = models.DecimalField(max_digits=14, decimal_places=2)
+    days_worked = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    include_in_payroll = models.BooleanField(default=True)
+    gross_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    class Meta:
+        ordering = ["employee_name", "employee_code"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "employee"],
+                name="unique_employee_in_payroll_run",
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pay_basis == Employee.MONTHLY:
+            self.gross_amount = self.rate_snapshot.quantize(Decimal("0.01"))
+            self.days_worked = Decimal("0.00")
+        else:
+            self.gross_amount = (
+                self.rate_snapshot * self.days_worked
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.employee_name} - {self.run}"
+
+
+class PayrollPayment(models.Model):
+    CASH = "cash"
+    BANK = "bank"
+    PAYMENT_METHOD_CHOICES = [(CASH, "Cash"), (BANK, "Bank transfer")]
+
+    line = models.ForeignKey(
+        PayrollLine, on_delete=models.PROTECT, related_name="payments"
+    )
+    payment_no = models.CharField(max_length=40, unique=True)
+    payment_date = models.DateField(default=timezone.localdate)
+    method = models.CharField(max_length=10, choices=PAYMENT_METHOD_CHOICES)
+    payment_account = models.ForeignKey(Account, on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    reference = models.CharField(max_length=100, blank=True)
+    journal_entry = models.OneToOneField(
+        JournalEntry, on_delete=models.PROTECT, related_name="payroll_payment"
+    )
+    cashbook_entry = models.OneToOneField(
+        CashBookEntry,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="payroll_payment",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-payment_date", "-id"]
+
+    def __str__(self):
+        return self.payment_no
